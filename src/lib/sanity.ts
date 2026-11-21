@@ -1,12 +1,9 @@
-import { createClient } from "next-sanity";
+import { defineQuery } from "next-sanity";
+import { client } from "@/sanity/lib/client";
 
-export const sanity = createClient({
-  projectId: process.env.NEXT_PUBLIC_SANITY_PROJECT_ID!,
-  dataset: process.env.NEXT_PUBLIC_SANITY_DATASET || "production",
-  apiVersion: "2024-01-01",
-  useCdn: true,
-});
+const LEGAL_PAGE_QUERY = defineQuery(
+  `*[_type == "legalPage" && slug.current == $slug][0]{title, body}`
+);
 
 export const getLegalPage = (slug: string) =>
-  sanity.fetch<{ title: string; body: string } | null>(
-    `*[_type=="legalPage" && slug.current==$slug][0]{title, body}`, { slug });
+  client.fetch(LEGAL_PAGE_QUERY, { slug }, { next: { revalidate: 300 } });

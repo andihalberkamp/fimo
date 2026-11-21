@@ -15,7 +15,7 @@
 | Dashboard (open total, due soon, paid this month) | Implemented, untested |
 | Read-only bank access via FinTS (Postbank, UniCredit) | Implemented, untested against a real bank |
 | Imprint and terms pages from Sanity | Implemented, untested |
-| Sentry error monitoring | Skeleton |
+| Sentry error monitoring | SDK configured; live verification pending |
 | Scheduled transfers, balance trigger | Planned (Phase 2) |
 | Hotmail invoice import, notifications, photo capture, Amazon emails | Planned (Phase 3) |
 
@@ -56,11 +56,42 @@ Create a Neon project and run `db/schema.sql` in its SQL editor. If you ran an o
 
 ### Sanity (imprint and terms)
 
-Register the schema from `sanity/legalPage.ts` in your Sanity Studio and create two documents with the slugs `imprint` and `terms`. Until they exist, the pages show a placeholder.
+The standalone Studio lives in `../studio-fimo`, alongside this app. It uses project `2pbg2d8v` and dataset `production`; there is no embedded `/studio` route.
+
+Run the Studio in a separate terminal:
+
+```bash
+cd ../studio-fimo
+npm install
+npm run dev
+```
+
+Open http://localhost:3333 and create two **Legal page** documents with the slugs `imprint` and `terms`, then publish them. The app reads published content at `/imprint` and `/terms`, with a five-minute revalidation interval. Until documents exist, those pages show a placeholder.
+
+The app's `.env.local` needs:
+
+```dotenv
+NEXT_PUBLIC_SANITY_PROJECT_ID=2pbg2d8v
+NEXT_PUBLIC_SANITY_DATASET=production
+```
+
+The public dataset needs no read token. Local CORS origins are configured for http://localhost:3000 and http://localhost:3333.
+
+Schema files are maintained in `../studio-fimo/schemaTypes`. After changing a schema or a frontend GROQ query, run `npm run typegen` in the Studio to regenerate this app's `sanity.types.ts`. Run `npm run schema:deploy` there to upload schema changes. The sibling Studio is outside this app's Git repository and needs its own version control and deployment.
 
 ### Deploy on Vercel
 
 Import the repository in Vercel and add the variables above. Mark them as **Sensitive**. Never commit `.env*` files (they are in `.gitignore`).
+
+### Sentry
+
+The browser, Node.js server and edge middleware use `demicampo/fimo`. Set `NEXT_PUBLIC_SENTRY_DSN` in `.env.local` and in Vercel before building. Leave it empty to run without sending telemetry.
+
+The SDK captures errors and samples all traces in development and 10% in production. Logs sent with `Sentry.logger` use the SDK's default log capture; console logging is not enabled. Session Replay samples 10% of sessions and all sessions with errors, with text and inputs masked and media blocked. Automatic collection of user identity, cookies, HTTP headers/bodies, URL query values, database values and local variables is disabled. Error messages and manually attached context still need to exclude financial data and credentials.
+
+For readable production stack traces, set a build-time `SENTRY_AUTH_TOKEN` for **demicampo** with source-map upload permissions. Keep it out of `NEXT_PUBLIC_*` variables and Git. `next build` uploads source maps and identifies the release from the Git commit (or `SENTRY_RELEASE` when supplied). Vercel's public environment identifies preview and production events; other hosts use `NODE_ENV`.
+
+After deployment, verify a new error in Sentry before relying on production monitoring. Local verification does not prove that the deployed environment has its DSN and upload token configured.
 
 ## Security notes
 
@@ -74,7 +105,8 @@ Import the repository in Vercel and add the variables above. Mark them as **Sens
 ```
 db/                SQL schema and migration
 docs/              Requirements
-sanity/            Sanity schema for legal pages
+../studio-fimo/    Standalone Sanity Studio and legal-page schema
+sanity.types.ts    Generated Sanity schema and query types
 src/app/           Pages: dashboard, invoices, accounts, login, imprint/terms, API
 src/components/    UI components
 src/lib/           Database, auth, Sanity, invoices

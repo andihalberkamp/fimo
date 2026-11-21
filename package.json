@@ -5,12 +5,16 @@
   "scripts": { "dev": "next dev", "build": "next build", "start": "next start" },
   "dependencies": {
     "@neondatabase/serverless": "^0.10.0",
-    "@sentry/nextjs": "^8.0.0",
+    "@sanity/image-url": "^2.2.0",
+    "@sanity/vision": "^3.99.0",
+    "@sentry/nextjs": "^11.16.0",
     "fints-lib": "latest",
     "next": "^15.0.0",
     "next-sanity": "^9.0.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "sanity": "^3.99.0",
+    "styled-components": "^6.6.0"
   },
   "devDependencies": { "@types/node": "^20", "@types/react": "^19", "typescript": "^5" }
 }
