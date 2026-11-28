@@ -79,7 +79,7 @@ export async function deleteInvoice(id: string) {
 
 export async function attachFile(invoiceId: string, filename: string, mimeType: string, data: Buffer) {
   await sql`INSERT INTO invoice_files (invoice_id, filename, mime_type, data)
-            VALUES (${invoiceId}, ${filename.slice(0, 200)}, ${mimeType}, ${"\\x" + data.toString("hex")})`;
+            VALUES (${invoiceId}, ${filename.slice(0, 200)}, ${mimeType}, decode(${data.toString("hex")}, 'hex'))`;
 }
 
 export async function getFile(invoiceId: string) {
