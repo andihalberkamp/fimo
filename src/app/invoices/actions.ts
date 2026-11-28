@@ -1,7 +1,7 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { categories } from "@/lib/extract";
+import { categories } from "@/lib/categories";
 import { isValidIban, normalizeIban } from "@/lib/epc";
 import { deleteInvoice, setPaid, updateInvoice } from "@/lib/invoices";
 import { parseAmountToCents } from "@/lib/money";

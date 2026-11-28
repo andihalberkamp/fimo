@@ -1,4 +1,4 @@
-import { categories } from "@/lib/extract";
+import { categories } from "@/lib/categories";
 
 export type InvoiceDefaults = {
   sender?: string; amount?: string; iban?: string | null; bic?: string | null; reference?: string | null;

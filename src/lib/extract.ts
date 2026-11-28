@@ -1,15 +1,13 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
+import { categories } from "./categories";
 import { isValidIban, normalizeIban } from "./epc";
 
 // Reads invoices (PDF, photo or email text) with Claude. Results are always shown for review
 // before they count as open invoices; nothing is ever paid on the basis of an extraction alone.
 
-export const categories = [
-  "Housing", "Utilities", "Insurance", "Telecom", "Shopping", "Subscriptions", "Health",
-  "Transport", "Taxes & fees", "Services", "Other",
-] as const;
+export { categories };
 
 const InvoiceSchema = z.object({
   is_invoice: z.boolean().describe("True if the document asks the recipient to pay money (invoice, bill, payment reminder, order receipt with amount)."),
