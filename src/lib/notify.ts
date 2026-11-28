@@ -1,4 +1,4 @@
-import webpush from "web-push";
+import * as webpush from "web-push";
 import { sql } from "./db";
 import { accessToken, getMailAccount, sendMail } from "./mail/graph";
 
