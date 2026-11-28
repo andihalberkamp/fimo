@@ -33,6 +33,7 @@
 | F10 | Photo capture: invoice or QR code via phone camera, data extracted automatically | 3 |
 | F11 | Amazon: import invoices from Amazon emails (see constraints) | 3 |
 | F12 | Footer with Imprint and Terms, content from Sanity | 1 |
+| F13 | Native app for iPhone, iPad and Mac in a separate repo (`fimo-ios`), using the versioned API `/api/v1` with per-device tokens | 4 |
 
 ## 4. Constraints and decisions
 1. **TAN (PSD2):** transfers need user approval. F6/F7 create a *prepared transfer*; when its trigger fires, the user is notified and approves it in the banking app via a GiroCode (EPC QR). `lib-fints` has no transfer (HKCCS) support, so fimo never submits transfers itself. Fully automatic payment is not planned.
@@ -44,6 +45,7 @@
 7. **Invoice extraction (F8, F10):** GiroCodes are decoded on the device; everything else is read by Claude (decided 2026-11-28) with structured outputs. Results are always shown for review (imports get the status "Review"), never paid unchecked. Mail content is treated as untrusted data.
 8. **Imprint/terms:** texts are provided and legally reviewed by the user; may not be mandatory for purely private use.
 9. **Privacy:** access only after login; EU hosting region. Secrets (PINs, mail refresh token) are encrypted at application level; other financial data relies on Neon's encryption at rest so it stays queryable for the dashboard.
+10. **Native apps (F13, decided 2026-11-28):** separate repo and release cycle; the apps use only `/api/v1` (see `docs/API.md`), which changes additively within v1. Sign-in via `/app/connect` with authorization code + PKCE; device tokens are stored hashed and can be revoked in Settings. The apps never store bank PINs. Push notifications on the apps need APNs (Apple Developer account) and are not part of the first version.
 
 ## 5. Phases
 1. Skeleton, design, dashboard, Sentry, Sanity footer, login, invoices
