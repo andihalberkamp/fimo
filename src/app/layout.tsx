@@ -1,18 +1,27 @@
 import "./globals.css";
+import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
-import Link from "next/link";
+import { Inter } from "next/font/google";
+import AppShell from "@/components/AppShell";
 
-export const metadata = { title: "fimo – Financial Monitoring" };
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
+
+export const metadata: Metadata = {
+  title: { default: "fimo – Financial Monitoring", template: "%s · fimo" },
+  description: "Invoices, transfers and bank accounts in one place.",
+  manifest: "/manifest.webmanifest",
+  icons: { icon: "/icon.svg", apple: "/apple-touch-icon.png" },
+  appleWebApp: { capable: true, title: "fimo", statusBarStyle: "default" },
+};
+
+export const viewport: Viewport = {
+  width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#FFFFFF",
+};
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
-      <head><meta name="viewport" content="width=device-width, initial-scale=1" /></head>
-      <body>
-        <header><img src="/logo.svg" alt="fimo" /><nav style={{ display: "flex", gap: 8 }}><a className="btn" href="/invoices">Invoices</a><a className="btn" href="/accounts">Accounts</a></nav></header>
-        {children}
-        <footer><Link href="/imprint">Imprint</Link><Link href="/terms">Terms</Link><a href="/api/auth/signout">Sign out</a></footer>
-      </body>
+    <html lang="en" className={inter.variable}>
+      <body><AppShell>{children}</AppShell></body>
     </html>
   );
 }
