@@ -13,7 +13,7 @@ const amazonSender = /@(.+\.)?amazon\.(de|com|co\.uk|fr|it|es|nl)$/i;
 const amazonSubject = /bestellung|bestellt|order|rechnung|invoice|zahlung|payment|versandt|shipped/i;
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 const INITIAL_LOOKBACK_DAYS = 30;
-const MAX_EXTRACTIONS_PER_RUN = 25; // bounds API cost and run time per sync
+const MAX_EXTRACTIONS_PER_RUN = 20; // bounds API cost and run time per sync
 
 export type Candidate = { kind: "attachment" | "amazon"; message: GraphMessage };
 
@@ -30,7 +30,8 @@ const supportedImage = (t: string): t is "image/jpeg" | "image/png" | "image/web
 
 export type SyncResult = { scanned: number; candidates: number; imported: number; skipped: number; errors: number };
 
-export async function syncMailbox(): Promise<SyncResult> {
+export async function syncMailbox(budgetMs = 200_000): Promise<SyncResult> {
+  const deadline = Date.now() + budgetMs;
   const result: SyncResult = { scanned: 0, candidates: 0, imported: 0, skipped: 0, errors: 0 };
   if (!extractionConfigured()) throw new Error("ANTHROPIC_API_KEY is not configured, so invoices cannot be read.");
   const token = await accessToken();
@@ -76,7 +77,7 @@ export async function syncMailbox(): Promise<SyncResult> {
       }
 
       for (const d of docs) {
-        if (extractions >= MAX_EXTRACTIONS_PER_RUN) { complete = false; break; }
+        if (extractions >= MAX_EXTRACTIONS_PER_RUN || Date.now() > deadline) { complete = false; break; }
         extractions++;
         const x: ExtractedInvoice = await extractInvoice(d.input);
         if (!x.isInvoice || x.amountCents === null || x.amountCents <= 0) {
