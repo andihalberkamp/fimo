@@ -1,4 +1,4 @@
-# fimo – Requirements (v0.2)
+# fimo – Requirements (v0.3)
 
 **fimo** (financial monitoring) is a private web app for collecting invoices, preparing payments and keeping an overview of bank accounts. Single user, personal use.
 
@@ -6,7 +6,9 @@
 - Next.js (App Router), Node.js, TypeScript; deployed on Vercel
 - Sentry (`@sentry/nextjs`) for error monitoring
 - Sanity CMS for the imprint and terms (AGB) pages
-- Neon (Postgres) via `@neondatabase/serverless`; schema in `scripts/db/schema.sql`
+- Neon (Postgres, EU region) via `@neondatabase/serverless`; idempotent schema in `scripts/db/schema.sql`
+- Claude API (`claude-opus-5-5`) for reading invoices; Microsoft Graph for the mailbox; Web Push (VAPID) for notifications
+- Daily Vercel Cron job (`vercel.json`)
 - Responsive: mobile, iPad, desktop; installable as PWA
 - Repo: https://github.com/andihalberkamp/fimo
 - Language: everything in the codebase (code, comments, docs, UI) is English
@@ -33,24 +35,28 @@
 | F12 | Footer with Imprint and Terms, content from Sanity | 1 |
 
 ## 4. Constraints and decisions
-1. **TAN (PSD2):** transfers normally need user approval. F6/F7 only create a *prepared transfer* that the user confirms via TAN/app. Fully automatic payment is not planned for private accounts.
-2. **Triggers (F7)** run as a scheduled job (Vercel Cron), check the balance and notify the user.
-3. **Credentials:** bank PINs are never stored; they are requested per fetch/approval. App secrets live as "Sensitive" environment variables in Vercel (see `.env.example`).
+1. **TAN (PSD2):** transfers need user approval. F6/F7 create a *prepared transfer*; when its trigger fires, the user is notified and approves it in the banking app via a GiroCode (EPC QR). `lib-fints` has no transfer (HKCCS) support, so fimo never submits transfers itself. Fully automatic payment is not planned.
+2. **Triggers (F7)** are evaluated whenever balances are fetched (manually, or by the daily Vercel Cron job) and on the morning of a scheduled date.
+3. **Credentials (changed in v0.3, decided by the user on 2026-11-28):** bank PINs may be stored *on explicit opt-in per bank*, AES-256-GCM encrypted with `ENCRYPTION_KEY`, for read-only daily balance checks. A rejected login disables the stored PIN immediately; TAN requests are never answered automatically. Without opt-in, PINs are requested per fetch. App secrets live as "Sensitive" environment variables in Vercel (see `.env.example`).
 4. **FinTS:** production use needs a FinTS product registration; verify availability at UniCredit and Postbank.
 5. **N26:** no FinTS; CSV import only for now.
 6. **Amazon:** no public API for private orders; handled via invoice emails (F8).
-7. **Invoice extraction (F8, F10):** AI-based reading of PDFs/photos; always show results for review, never pay unchecked.
+7. **Invoice extraction (F8, F10):** GiroCodes are decoded on the device; everything else is read by Claude (decided 2026-11-28) with structured outputs. Results are always shown for review (imports get the status "Review"), never paid unchecked. Mail content is treated as untrusted data.
 8. **Imprint/terms:** texts are provided and legally reviewed by the user; may not be mandatory for purely private use.
-9. **Privacy:** store financial data encrypted, access only after login, EU hosting region.
+9. **Privacy:** access only after login; EU hosting region. Secrets (PINs, mail refresh token) are encrypted at application level; other financial data relies on Neon's encryption at rest so it stays queryable for the dashboard.
 
 ## 5. Phases
 1. Skeleton, design, dashboard, Sentry, Sanity footer, login, invoices
 2. Bank adapters UniCredit/Postbank, matching, scheduled transfers, trigger
 3. Email import, notifications, photo capture, Amazon emails
 
-## 6. Status
-- Phase 1 done (untested)
-- Phase 2 started: Neon DB, invoice create/mark paid, dashboard stats, `BankAdapter` interface, read-only FinTS via `lib-fints` (`/accounts`: synchronization with TAN method selection, balance from last statement and transactions of the last 30 days per account, TAN entry and decoupled app approval, bank messages shown in the UI). Postbank accepts the product ID; UniCredit still rejects it with 9078 (registration not yet adopted). Not yet verified end to end with a PIN.
+## 6. Status (2026-11-28)
+- Phase 1 done: skeleton, modern responsive design (white/black/amber, sidebar, iPad rail, phone tab bar), PWA, login, invoices, dashboard, Sentry, Sanity footer.
+- Phase 2 mostly done: FinTS via `lib-fints` for Postbank and UniCredit (TAN and app approval, bank messages in the UI), balance snapshots and categorized transactions, scheduled transfers with date and balance triggers, optional encrypted PIN storage with a daily check. **Open:** F5 matching of bank transactions to invoices.
+- Phase 3 done: Hotmail/Outlook.com import (Microsoft Graph) including Amazon order mails, web push and email notifications, photo capture with GiroCode detection and Claude extraction.
+- Not yet verified end to end: real bank fetch with PIN, mailbox connection, Claude extraction, push on devices. Postbank accepts the product ID; UniCredit still rejects it with 9078 (registration not yet adopted).
 
 ## 7. Open
-- Microsoft Azure app for Graph, Sanity project ID, Sentry DSN, FinTS URLs/BLZ/product ID
+- Microsoft app registration (`MS_CLIENT_ID`, `MS_CLIENT_SECRET`), `ANTHROPIC_API_KEY`, VAPID keys, `ENCRYPTION_KEY`, `CRON_SECRET` in Vercel
+- F5: match bank transactions to open invoices (amount, IBAN, reference) and mark them paid automatically
+- UniCredit FinTS access once the product registration is adopted
