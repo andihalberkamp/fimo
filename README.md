@@ -13,7 +13,7 @@
 | Google and password login (single user) | Implemented; live Google verification pending |
 | Invoices: create, list, mark as paid | Implemented, untested |
 | Dashboard (open total, due soon, paid this month) | Implemented, untested |
-| Read-only bank access via FinTS (Postbank, UniCredit) | Implemented, untested against a real bank |
+| Read-only bank access via FinTS (Postbank, UniCredit), with TAN and app approval | Implemented; Postbank accepts the product ID anonymously, UniCredit still returns 9078 |
 | Imprint and terms pages from Sanity | Implemented, untested |
 | Sentry error monitoring | SDK configured; live verification pending |
 | Scheduled transfers, balance trigger | Planned (Phase 2) |
@@ -23,7 +23,7 @@ Transfers need a TAN from you (PSD2), so fimo will only *prepare* transfers and 
 
 ## Tech stack
 
-Next.js (App Router), TypeScript, Neon (Postgres), Sanity, Sentry, `fints-lib`, deployed on Vercel.
+Next.js (App Router), TypeScript, Neon (Postgres), Sanity, Sentry, [`lib-fints`](https://github.com/robocode13/lib-fints), deployed on Vercel.
 
 ## Getting started
 
@@ -55,6 +55,29 @@ The bank code (BLZ) is part of your IBAN (characters 5 to 12). Look up the FinTS
 
 `FINTS_PRODUCT_ID` must contain the product registration number issued for Fimo through the [official FinTS registration process](https://www.fints.org/de/hersteller/produktregistrierung). The bank's return code `9078` means that it rejected the software registration; `3079` asks you to contact the software provider. Replace an example or unrecognized ID with the assigned registration number and restart the app. The app reports this configuration problem explicitly without logging the product ID or bank credentials.
 
+### Bank access (FinTS)
+
+`/accounts` fetches the last 30 days of statements for every account with statement access (up to five). Each fetch runs these steps, and each one is a separate FinTS dialog and login with your PIN:
+
+1. `sync_initial`: first synchronization; the bank returns its parameters and the TAN methods allowed for your login (code 3920).
+2. `sync_tan_method`: second synchronization with the chosen TAN method (or the first one offered); the bank returns your accounts.
+3. `statements_1`, `statements_2`, …: statements per account (CAMT preferred, MT940 otherwise).
+
+If the bank asks for strong customer authentication at any step, the page shows the challenge. For app approval (Postbank BestSign-Push, UniCredit pushTAN), approve in the banking app; the page checks the status at the interval the bank specifies. For other methods, enter the TAN. A pending step is kept in server memory for 5 minutes. On Vercel, a continuation can reach a different instance and then fails with "TAN step expired"; start the fetch again in that case.
+
+The TAN method and medium dropdowns fill in after the first fetch and are remembered per bank in the browser. The **Bank messages** panel lists every return code and text the bank sent, per step. Answers from TAN continuations are listed under `<step>_tan`.
+
+Return codes seen so far:
+
+| Code | Meaning | What to do |
+|------|---------|------------|
+| 9078, 3079 | The bank does not (yet) know the product ID | Wait until the bank adopts the registration; check `FINTS_PRODUCT_ID` |
+| 9050 | Some part of the message failed | Look at the other codes in the same step |
+| 9210 | Order rejected; often "synchronize first" | Fixed by the two synchronization steps above; if it persists, note the step and text |
+| 9942, 9340, 9931 | PIN wrong or access locked | Do not retry; check the PIN in the bank's own app |
+
+To check whether a bank accepts the product ID without using your PIN, run `npm run fints:probe -- postbank` (or `unicredit`). It synchronizes anonymously, without login name or PIN, so it cannot count as a failed login, and prints the bank's answers and supported TAN methods.
+
 ### Google sign-in
 
 Create an OAuth client of type **Web application** in [Google Cloud Console](https://console.cloud.google.com/apis/credentials), configure its consent screen, and add your Google account as a test user if the app is in testing mode. Register these authorized redirect URIs:
@@ -72,7 +95,7 @@ Run `npm test` for authentication checks and `npx tsc --noEmit` for type checkin
 
 ### Database
 
-Create a Neon project and run `db/schema.sql` in its SQL editor. If you ran an older German version of the schema, run `db/migrate-to-english.sql` instead.
+Create a Neon project and run `npm run db:setup` (or paste `scripts/db/schema.sql` into its SQL editor). If you ran an older German version of the schema, run `scripts/db/migrate-to-english.sql` instead. Bank data is not stored in the database yet.
 
 ### Sanity (imprint and terms)
 
@@ -109,7 +132,7 @@ The browser, Node.js server and edge middleware use `demicampo/fimo`. Set `NEXT_
 
 The SDK captures errors and samples all traces in development and 10% in production. Logs sent with `Sentry.logger` use the SDK's default log capture; console logging is not enabled. Session Replay samples 10% of sessions and all sessions with errors, with text and inputs masked and media blocked. Automatic collection of user identity, cookies, HTTP headers/bodies, URL query values, database values and local variables is disabled. Error messages and manually attached context still need to exclude financial data and credentials.
 
-`POST /api/accounts` emits one structured log per fetch to both the server console (the terminal running `npm run dev` locally) and Sentry: info on success and error on failure, including the known bank (or `unknown`), processing stage, HTTP status and duration in milliseconds. Failure logs include the error type and FinTS return codes from all response segments, with standard descriptions where available. Code 9050 is reported as a partially failed message, without the library's misleading signature-error label. These logs omit PINs, balances, transactions and upstream error text. In Sentry Logs, filter by `http.route:/api/accounts` and the message `Bank account fetch failed` to investigate failures.
+`POST /api/accounts` emits one structured log per request to both the server console (the terminal running `npm run dev` locally) and Sentry: info on success and error on failure, including the known bank (or `unknown`), processing stage, HTTP status, duration in milliseconds, result (`done` or `tan_required`), selected TAN method ID and FinTS return codes. Failure logs add the error type and kind, the FinTS step that failed (`fints_stage`) and standard descriptions for the codes. These logs omit PINs, login names, TANs, balances, transactions, bank texts and upstream error text. In Sentry Logs, filter by `http.route:/api/accounts` and the message `Bank account fetch failed` to investigate failures.
 
 For readable production stack traces, set a build-time `SENTRY_AUTH_TOKEN` for **demicampo** with source-map upload permissions. Keep it out of `NEXT_PUBLIC_*` variables and Git. `next build` uploads source maps and identifies the release from the Git commit (or `SENTRY_RELEASE` when supplied). Vercel's public environment identifies preview and production events; other hosts use `NODE_ENV`.
 
@@ -119,13 +142,14 @@ After deployment, verify a new error in Sentry before relying on production moni
 
 - **Bank PINs are never stored.** They are entered per request, sent to the bank via FinTS and discarded.
 - Keep all secrets in Vercel environment variables, not in the repo.
-- If a bank asks for a TAN while fetching data, the fetch fails for now; TAN entry is not supported yet.
+- While a TAN or app approval is pending, the browser tab keeps the PIN in memory and sends it with each step, because every TAN message must be signed with it. The server clears it from the FinTS client after every request.
+- Fimo never retries a bank login automatically. After two failed logins in a row for a bank, it refuses further attempts for 30 minutes (per server instance) so that the PIN does not get locked.
 - Errors may be sent to Sentry. Check that no sensitive data is included before enabling it in production.
 
 ## Project structure
 
 ```
-db/                SQL schema and migration
+scripts/db/        SQL schema and migration
 docs/              Requirements
 ../studio-fimo/    Standalone Sanity Studio and legal-page schema
 sanity.types.ts    Generated Sanity schema and query types
@@ -138,5 +162,5 @@ src/lib/banks/     BankAdapter interface and FinTS implementation
 ## Roadmap
 
 1. Phase 1: skeleton, login, invoices, dashboard, Sentry, Sanity (done, untested)
-2. Phase 2: matching transactions to invoices, scheduled transfers, balance trigger, TAN handling
+2. Phase 2: matching transactions to invoices, scheduled transfers, balance trigger
 3. Phase 3: Hotmail import, notifications, photo capture, Amazon invoice emails

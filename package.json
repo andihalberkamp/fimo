@@ -5,6 +5,7 @@
   "scripts": {
     "db:setup": "node --env-file=.env.local scripts/migrateDB.js",
     "db:migrate": "node --env-file=.env.local scripts/migrateDB.js",
+    "fints:probe": "node --env-file=.env.local scripts/fints-probe.mjs",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",

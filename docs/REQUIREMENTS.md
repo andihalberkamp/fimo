@@ -6,7 +6,7 @@
 - Next.js (App Router), Node.js, TypeScript; deployed on Vercel
 - Sentry (`@sentry/nextjs`) for error monitoring
 - Sanity CMS for the imprint and terms (AGB) pages
-- Neon (Postgres) via `@neondatabase/serverless`; schema in `db/schema.sql`
+- Neon (Postgres) via `@neondatabase/serverless`; schema in `scripts/db/schema.sql`
 - Responsive: mobile, iPad, desktop; installable as PWA
 - Repo: https://github.com/andihalberkamp/fimo
 - Language: everything in the codebase (code, comments, docs, UI) is English
@@ -50,7 +50,7 @@
 
 ## 6. Status
 - Phase 1 done (untested)
-- Phase 2 started: Neon DB, invoice create/mark paid, dashboard stats, `BankAdapter` interface, read-only FinTS (`/accounts`: balance from last statement, transactions of last 30 days). Untested against a real bank; TAN requests during fetch are not supported yet.
+- Phase 2 started: Neon DB, invoice create/mark paid, dashboard stats, `BankAdapter` interface, read-only FinTS via `lib-fints` (`/accounts`: synchronization with TAN method selection, balance from last statement and transactions of the last 30 days per account, TAN entry and decoupled app approval, bank messages shown in the UI). Postbank accepts the product ID; UniCredit still rejects it with 9078 (registration not yet adopted). Not yet verified end to end with a PIN.
 
 ## 7. Open
 - Microsoft Azure app for Graph, Sanity project ID, Sentry DSN, FinTS URLs/BLZ/product ID
