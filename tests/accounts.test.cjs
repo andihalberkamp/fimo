@@ -4,143 +4,261 @@ const Module = require("node:module");
 const path = require("node:path");
 const { test } = require("node:test");
 const ts = require("typescript");
-const { FinTSError, Response: FinTSResponse, ResponseError, TanRequiredError } = require("fints-lib");
 
-function load(getAdapter, t) {
+const src = path.resolve(__dirname, "../src");
+
+// Compiles a TypeScript source file to CommonJS; `mocks` replaces imported modules by ID.
+function compile(file, mocks = {}) {
+  const filename = path.join(src, file);
+  const compiled = new Module(filename, module);
+  compiled.paths = Module._nodeModulePaths(path.dirname(filename));
+  compiled.require = (id) => {
+    if (id in mocks) return mocks[id];
+    if (id.startsWith("@/")) return compile(`${id.slice(2)}.ts`, mocks);
+    if (id.startsWith("./")) return compile(path.join(path.dirname(file), `${id.slice(2)}.ts`), mocks);
+    return require(id);
+  };
+  compiled._compile(ts.transpileModule(readFileSync(filename, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, filename);
+  return compiled.exports;
+}
+
+const errorsModule = compile("lib/banks/errors.ts");
+const { BankRequestError } = errorsModule;
+const emptyDiagnostics = {
+  tanMethods: [], selectedTanMethodId: null, tanMedia: [], selectedTanMedia: null, bankAnswers: [], bankMessages: [],
+};
+
+function loadRoute(getAdapter, t) {
   const logs = [];
   for (const level of ["info", "error"]) {
     t.mock.method(console, level, (message, attributes) => logs.push({ sink: "console", level, message, attributes }));
   }
-  const filename = path.resolve(__dirname, "../src/app/api/accounts/route.ts");
-  const compiled = new Module(filename, module);
-  compiled.paths = Module._nodeModulePaths(path.dirname(filename));
-  compiled.require = (id) => {
-    if (id === "@/lib/banks") return { getAdapter };
-    if (id === "@sentry/nextjs") return { logger: {
+  const route = compile("app/api/accounts/route.ts", {
+    "@/lib/banks": { getAdapter },
+    "@/lib/banks/errors": errorsModule,
+    "@sentry/nextjs": { logger: {
       info: (message, attributes) => logs.push({ sink: "sentry", level: "info", message, attributes }),
       error: (message, attributes) => logs.push({ sink: "sentry", level: "error", message, attributes }),
-    } };
-    return require(id);
-  };
-  compiled._compile(ts.transpileModule(readFileSync(filename, "utf8"), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS },
-  }).outputText, filename);
-  return { POST: compiled.exports.POST, logs };
+    } },
+  });
+  return { POST: route.POST, logs };
 }
 
-function checkLog(logs, level, bank, stage, status, errorDetails = {}) {
+const post = (POST, body) => POST(new Request("http://localhost/api/accounts", {
+  method: "POST", body: typeof body === "string" ? body : JSON.stringify(body),
+}));
+
+function checkLog(logs, level, expected) {
   assert.deepEqual(logs.map((log) => log.sink), ["console", "sentry"]);
   for (const log of logs) {
     const { duration_ms, ...attributes } = log.attributes;
     assert.equal(log.level, level);
     assert.equal(log.message, `Bank account fetch ${level === "info" ? "completed" : "failed"}`);
-    assert.deepEqual(attributes, {
-      "http.request.method": "POST", "http.route": "/api/accounts",
-      bank, stage, "http.response.status_code": status,
-      ...(level === "error" ? { error_type: "Error", fints_codes: "", fints_errors: "", ...errorDetails } : {}),
-    });
+    assert.deepEqual(attributes, { "http.request.method": "POST", "http.route": "/api/accounts", ...expected });
     assert.ok(Number.isFinite(duration_ms) && duration_ms >= 0);
   }
 }
 
-test("successful account fetch logs context without financial data or the PIN", async (t) => {
-  const overview = { balance: 123.45, transactions: [{ reference: "private invoice" }] };
-  const { POST, logs } = load((bank) => {
+const failure = (kind, answers, stage = "sync_initial") =>
+  new BankRequestError("upstream echoed secret-pin", kind, stage, {
+    ...emptyDiagnostics, bankAnswers: answers.map(([code, text]) => ({ step: stage, code, text })),
+  });
+
+test("successful fetch logs context without financial data, the PIN or bank texts", async (t) => {
+  const result = {
+    status: "done", accounts: [{ iban: "DE00private", balance: 1, transactions: [{ reference: "private invoice" }] }],
+    ...emptyDiagnostics, selectedTanMethodId: 921, bankAnswers: [{ step: "sync_initial", code: 20, text: "private text" }],
+  };
+  const { POST, logs } = loadRoute((bank) => {
     assert.equal(bank, "postbank");
-    return { overview: async (pin) => { assert.equal(pin, "secret-pin"); return overview; } };
+    return { fetchAccounts: async (pin, options) => {
+      assert.equal(pin, "secret-pin");
+      assert.deepEqual(options, { tanMethodId: 921, tanMedia: undefined });
+      return result;
+    } };
   }, t);
-  const response = await POST(new Request("http://localhost/api/accounts", {
-    method: "POST", body: JSON.stringify({ bank: "postbank", pin: "secret-pin" }),
-  }));
+  const response = await post(POST, { bank: "postbank", pin: "secret-pin", tanMethodId: 921 });
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), overview);
-  checkLog(logs, "info", "postbank", "serialize_response", 200);
-});
-
-test("failed account fetch logs its stage without exception contents", async (t) => {
-  for (const failure of [new Error("upstream echoed secret-pin"), "secret-pin"]) {
-    const { POST, logs } = load(() => ({ overview: async () => { throw failure; } }), t);
-    const response = await POST(new Request("http://localhost/api/accounts", {
-      method: "POST", body: JSON.stringify({ bank: "unicredit", pin: "secret-pin" }),
-    }));
-    assert.equal(response.status, 502);
-    checkLog(logs, "error", "unicredit", "fetch_overview", 502, {
-      error_type: failure instanceof Error ? "Error" : "UnknownError",
-    });
-  }
-});
-
-test("bank diagnostics use standard descriptions and never upstream messages or malformed codes", async (t) => {
-  const responseError = new ResponseError(new FinTSResponse(
-    "HIRMG:2:2+9942::secret-pin private-account+secret-pin::private-account.'",
-  ));
-  for (const [failure, error_type, code] of [
-    [responseError, "ResponseError", "9942"],
-    [new FinTSError("secret-pin", "9942"), "FinTSError", "9942"],
-    [new TanRequiredError("secret-pin", "private-reference", "private-challenge", Buffer.alloc(0), {}), "TanRequiredError", ""],
-    [new TypeError("secret-pin"), "TypeError", ""],
-    [new RangeError("secret-pin"), "RangeError", ""],
-  ]) {
-    const { POST, logs } = load(() => ({ overview: async () => { throw failure; } }), t);
-    const response = await POST(new Request("http://localhost/api/accounts", {
-      method: "POST", body: JSON.stringify({ bank: "unicredit", pin: "secret-pin" }),
-    }));
-    assert.equal(response.status, 502);
-    checkLog(logs, "error", "unicredit", "fetch_overview", 502, {
-      error_type, fints_codes: code, fints_errors: code ? "PIN incorrect" : "",
-    });
-    assert.doesNotMatch(JSON.stringify(logs), /secret-pin|private-account|private-reference|private-challenge/);
-  }
-});
-
-test("every FinTS return segment is included and 9050 does not imply a signature failure", async (t) => {
-  const failure = new ResponseError(new FinTSResponse(
-    "HIRMG:2:2+9050::Teilweise fehlerhaft.'" +
-    "HIRMS:3:2:3+0020::Information accepted.'" +
-    "HIRMS:4:2:5+9315::secret-pin private-account.'",
-  ));
-  assert.deepEqual(Array.from(failure.response.returnValues().keys()), ["9050", "0020"]);
-  const { POST, logs } = load(() => ({ overview: async () => { throw failure; } }), t);
-  const response = await POST(new Request("http://localhost/api/accounts", {
-    method: "POST", body: JSON.stringify({ bank: "unicredit", pin: "secret-pin" }),
-  }));
-  checkLog(logs, "error", "unicredit", "fetch_overview", 502, {
-    error_type: "ResponseError", fints_codes: "9050, 9315",
-    fints_errors: "FinTS message partially failed; Unknown bank return code",
+  assert.deepEqual(await response.json(), result);
+  checkLog(logs, "info", {
+    bank: "postbank", stage: "fetch_accounts", "http.response.status_code": 200,
+    result: "done", tan_method_id: 921, fints_codes: "0020",
   });
-  assert.deepEqual(await response.json(), { error: "Bank rejected the FinTS request (9050, 9315)." });
-  assert.doesNotMatch(JSON.stringify(logs), /secret-pin|private-account|signature/i);
+  assert.doesNotMatch(JSON.stringify(logs), /secret-pin|private/);
 });
 
-test("unregistered FinTS products return an actionable configuration error", async (t) => {
-  const failure = new ResponseError(new FinTSResponse(
-    "HIRMG:2:2+9050::Teilweise fehlerhaft.'" +
-    "HIRMS:3:2:3+9078::secret-pin private-account.'" +
-    "HIRMS:4:2:4+3079::private-account.'",
-  ));
-  const { POST, logs } = load(() => ({ overview: async () => { throw failure; } }), t);
-  const response = await POST(new Request("http://localhost/api/accounts", {
-    method: "POST", body: JSON.stringify({ bank: "unicredit", pin: "secret-pin" }),
-  }));
+test("a session ID continues the TAN step with the PIN and TAN", async (t) => {
+  const { POST, logs } = loadRoute(() => ({ continueWithTan: async (sessionId, pin, tan) => {
+    assert.deepEqual([sessionId, pin, tan], ["s1", "secret-pin", "123456"]);
+    return { status: "done", accounts: [], ...emptyDiagnostics };
+  } }), t);
+  const response = await post(POST, { bank: "unicredit", pin: "secret-pin", sessionId: "s1", tan: "123456" });
+  assert.equal(response.status, 200);
+  assert.equal(logs[0].attributes.stage, "continue_tan");
+  assert.doesNotMatch(JSON.stringify(logs), /secret-pin|123456/);
+});
+
+test("bank rejections return diagnostics to the user but log only codes", async (t) => {
+  const { POST, logs } = loadRoute(() => ({ fetchAccounts: async () => {
+    throw failure("bank_rejected", [[9050, "Teilweise fehlerhaft."], [9210, "secret-pin private-account"], [20, "ok"]]);
+  } }), t);
+  const response = await post(POST, { bank: "unicredit", pin: "secret-pin" });
   assert.equal(response.status, 502);
-  assert.deepEqual(await response.json(), {
-    error: "The bank rejected this app's FinTS product registration (9078). Configure FINTS_PRODUCT_ID with the registration number issued for Fimo, then restart the app.",
+  const json = await response.json();
+  assert.equal(json.stage, "sync_initial");
+  assert.equal(json.bankAnswers.length, 3);
+  checkLog(logs, "error", {
+    bank: "unicredit", stage: "fetch_accounts", "http.response.status_code": 502,
+    error_type: "BankRequestError", error_kind: "bank_rejected", fints_stage: "sync_initial",
+    fints_codes: "9050, 9210",
+    fints_errors: "FinTS message partially failed; Order rejected; function not supported or synchronization required",
   });
-  checkLog(logs, "error", "unicredit", "fetch_overview", 502, {
-    error_type: "ResponseError", fints_codes: "9050, 9078, 3079",
-    fints_errors: "FinTS message partially failed; FinTS product is not registered; dialog aborted; Contact the banking software provider",
-  });
-  assert.doesNotMatch(JSON.stringify(logs), /secret-pin|private-account/);
+  assert.doesNotMatch(JSON.stringify(logs), /secret-pin|private-account|Teilweise/);
 });
 
-test("invalid JSON and unknown banks log safe context at the failing stage", async (t) => {
-  for (const [body, stage] of [["{", "parse_request"], ["null", "parse_request"],
-    [JSON.stringify({ bank: "secret-bank-input", pin: "secret-pin" }), "select_bank"]]) {
-    const { POST, logs } = load(() => { throw new Error("Unknown bank."); }, t);
-    const response = await POST(new Request("http://localhost/api/accounts", { method: "POST", body }));
+test("expired TAN sessions and the login guard use distinct statuses", async (t) => {
+  for (const [kind, status] of [["tan_session", 410], ["login_guard", 429]]) {
+    const { POST } = loadRoute(() => ({ fetchAccounts: async () => { throw failure(kind, []); } }), t);
+    assert.equal((await post(POST, { bank: "postbank", pin: "x" })).status, status);
+  }
+});
+
+test("invalid input logs safe context at the failing stage", async (t) => {
+  for (const [body, stage, error_type] of [
+    ["{", "parse_request", "SyntaxError"], ["null", "parse_request", "TypeError"],
+    [JSON.stringify({ bank: "secret-bank-input", pin: "secret-pin" }), "select_bank", "Error"],
+    [JSON.stringify({ bank: "postbank" }), "select_bank", "Error"],
+  ]) {
+    const { POST, logs } = loadRoute((bank) => {
+      if (bank !== "postbank") throw new Error("Unknown bank.");
+      return {};
+    }, t);
+    const response = await post(POST, body);
     assert.equal(response.status, 502);
-    checkLog(logs, "error", "unknown", stage, 502, {
-      error_type: body === "{" ? "SyntaxError" : body === "null" ? "TypeError" : "Error",
+    checkLog(logs, "error", {
+      bank: stage === "select_bank" && body.includes("postbank") ? "postbank" : "unknown", stage,
+      "http.response.status_code": 502, error_type, error_kind: "", fints_stage: "", fints_codes: "", fints_errors: "",
+    });
+    assert.doesNotMatch(JSON.stringify(logs), /secret/);
+  }
+});
+
+// ---- Adapter state machine against a fake bank ----
+
+const { FintsAdapter } = compile("lib/banks/fints.ts", { "lib-fints": { FinTSClient: class {}, FinTSConfig: {} } });
+const cfg = { id: "postbank", url: "https://bank.invalid", user: "secret-user", blz: "10010010", productId: "P" };
+const ok = (extra = {}) => ({ success: true, requiresTan: false, bankAnswers: [{ code: 20, text: "OK" }], ...extra });
+const tanNeeded = { success: true, requiresTan: true, tanReference: "ref-1", tanChallenge: "Approve in app",
+  bankAnswers: [{ code: 3955, text: "Approve" }] };
+
+function fakeClient(script) {
+  const methods = [
+    { id: 920, name: "BestSign", isDecoupled: false, activeTanMedia: [] },
+    { id: 921, name: "BestSign-Push", isDecoupled: true, activeTanMedia: ["Phone"],
+      decoupled: { maxStatusRequests: 3, waitingSecondsBeforeFirstStatusRequest: 5, waitingSecondsBetweenStatusRequests: 2 } },
+  ];
+  const account = { iban: "DE02", accountNumber: "1", accountType: "CheckingAccount", currency: "EUR", product: "Giro" };
+  const calls = [];
+  const config = {
+    pin: undefined, tanMethodId: undefined, tanMediaName: undefined,
+    bankingInformation: { bpd: { availableTanMethodIds: [920, 921] }, upd: undefined, bankMessages: [] },
+    get availableTanMethods() { return methods; },
+    get selectedTanMethod() { return methods.find((m) => m.id === this.tanMethodId); },
+  };
+  const step = (name) => async (...args) => {
+    calls.push({ name, pinPresent: config.pin === "secret-pin", args });
+    const next = script.shift();
+    if (name === "synchronize" && config.tanMethodId) config.bankingInformation.upd = { bankAccounts: [account] };
+    return typeof next === "function" ? next() : next;
+  };
+  return { calls, client: {
+    config,
+    selectTanMethod: (id) => { config.tanMethodId = id; },
+    selectTanMedia: (name) => { config.tanMediaName = name; },
+    canGetAccountStatements: () => true,
+    synchronize: step("synchronize"), synchronizeWithTan: step("synchronizeWithTan"),
+    getAccountStatements: step("getAccountStatements"), getAccountStatementsWithTan: step("getAccountStatementsWithTan"),
+  } };
+}
+
+const statement = { closingBalance: { value: 42.5, currency: "EUR" }, transactions: [
+  { valueDate: new Date("2026-11-20"), amount: -10, remoteName: "Shop", purpose: "Invoice 1" },
+] };
+
+test("sync, TAN method selection, second sync and statements with decoupled approval", async () => {
+  const fake = fakeClient([ok(), ok(), tanNeeded, { ...tanNeeded, bankAnswers: [{ code: 3956, text: "Pending" }] },
+    ok({ statements: [statement] })]);
+  const adapter = new FintsAdapter({ ...cfg, id: "fake-decoupled" }, () => fake.client);
+
+  const first = await adapter.fetchAccounts("secret-pin", { tanMethodId: 921 });
+  assert.equal(first.status, "tan_required");
+  assert.equal(first.decoupled, true);
+  assert.equal(first.pollAfterSeconds, 5);
+  assert.equal(first.selectedTanMethodId, 921);
+  assert.deepEqual(first.tanMethods.map((m) => m.id), [920, 921]);
+  assert.equal(fake.client.config.tanMediaName, "Phone");
+  assert.equal(fake.client.config.pin, undefined, "PIN must be wiped after the request");
+
+  const pending = await adapter.continueWithTan(first.sessionId, "secret-pin");
+  assert.equal(pending.status, "tan_required");
+  assert.equal(pending.pollAfterSeconds, 2);
+  assert.notEqual(pending.sessionId, first.sessionId);
+  await assert.rejects(adapter.continueWithTan(first.sessionId, "secret-pin"), { kind: "tan_session" });
+
+  const done = await adapter.continueWithTan(pending.sessionId, "secret-pin");
+  assert.equal(done.status, "done");
+  assert.deepEqual(done.accounts, [{ iban: "DE02", label: "Giro", currency: "EUR", balance: 42.5, transactions: [
+    { date: "2026-11-20", amount: -10, counterparty: "Shop", reference: "Invoice 1" },
+  ] }]);
+  assert.deepEqual(fake.calls.map((c) => c.name), ["synchronize", "synchronize", "getAccountStatements",
+    "getAccountStatementsWithTan", "getAccountStatementsWithTan"]);
+  assert.ok(fake.calls.every((c) => c.pinPresent));
+  assert.equal(fake.calls[3].args[1], undefined, "decoupled continuation sends no TAN");
+  assert.equal(fake.client.config.pin, undefined);
+  assert.deepEqual(done.bankAnswers.filter((a) => a.step.startsWith("statements_1")).map((a) => [a.step, a.code]),
+    [["statements_1", 3955], ["statements_1_tan", 20]]);
+});
+
+test("the first TAN method is used when none or an unknown one is chosen, and manual TANs are required", async () => {
+  const fake = fakeClient([ok(), ok(), tanNeeded, ok({ statements: [] })]);
+  const adapter = new FintsAdapter({ ...cfg, id: "fake-manual" }, () => fake.client);
+  const first = await adapter.fetchAccounts("secret-pin", { tanMethodId: 999 });
+  assert.equal(first.selectedTanMethodId, 920);
+  assert.equal(first.decoupled, false);
+  await assert.rejects(adapter.continueWithTan(first.sessionId, "secret-pin"), /Enter the TAN/);
+  const fake2 = fakeClient([ok(), ok(), tanNeeded, ok({ statements: [] })]);
+  const adapter2 = new FintsAdapter({ ...cfg, id: "fake-manual-2" }, () => fake2.client);
+  const again = await adapter2.fetchAccounts("secret-pin");
+  const done = await adapter2.continueWithTan(again.sessionId, "secret-pin", "123456");
+  assert.equal(done.status, "done");
+  assert.equal(fake2.calls.at(-1).args[1], "123456");
+});
+
+test("a rejected first login is never retried and blocks a third attempt", async () => {
+  const rejected = { success: false, requiresTan: false, bankAnswers: [{ code: 9942, text: "PIN falsch" }] };
+  const fakes = [];
+  const adapter = new FintsAdapter({ ...cfg, id: "fake-guard" }, () => {
+    const fake = fakeClient([rejected]); fakes.push(fake); return fake.client;
+  });
+  for (let i = 0; i < 2; i++) {
+    await assert.rejects(adapter.fetchAccounts("secret-pin"), (e) => {
+      assert.equal(e.kind, "bank_rejected");
+      assert.equal(e.stage, "sync_initial");
+      assert.match(e.message, /Do not retry/);
+      assert.deepEqual(e.diagnostics.bankAnswers, [{ step: "sync_initial", code: 9942, text: "PIN falsch" }]);
+      return true;
     });
   }
+  assert.deepEqual(fakes.map((f) => f.calls.length), [1, 1], "each attempt sends exactly one login");
+  await assert.rejects(adapter.fetchAccounts("secret-pin"), { kind: "login_guard" });
+  assert.equal(fakes.length, 2, "the guarded attempt never contacts the bank");
+});
+
+test("library errors are wrapped with the step and the PIN is still wiped", async () => {
+  const fake = fakeClient([() => { throw new TypeError("fetch failed"); }]);
+  const adapter = new FintsAdapter({ ...cfg, id: "fake-network" }, () => fake.client);
+  await assert.rejects(adapter.fetchAccounts("secret-pin"), { kind: "client", stage: "sync_initial", causeName: "TypeError" });
+  assert.equal(fake.client.config.pin, undefined);
 });
