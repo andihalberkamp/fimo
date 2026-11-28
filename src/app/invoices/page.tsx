@@ -1,52 +1,64 @@
-import { revalidatePath } from "next/cache";
-import { sql } from "@/lib/db";
-import { getInvoices } from "@/lib/invoices";
-
-async function add(form: FormData) {
-  "use server";
-  const cents = Math.round(parseFloat(String(form.get("amount")).replace(",", ".")) * 100);
-  if (!Number.isFinite(cents)) return;
-  await sql`INSERT INTO invoices (sender, amount_cents, iban, reference, due)
-            VALUES (${String(form.get("sender"))}, ${cents}, ${String(form.get("iban") || "") || null},
-                    ${String(form.get("reference") || "") || null}, ${String(form.get("due") || "") || null})`;
-  revalidatePath("/invoices"); revalidatePath("/");
-}
-
-async function markPaid(form: FormData) {
-  "use server";
-  await sql`UPDATE invoices SET status='paid' WHERE id=${String(form.get("id"))}`;
-  revalidatePath("/invoices"); revalidatePath("/");
-}
-
-const input = { padding: 14, borderRadius: 12, border: "1px solid var(--line)", minHeight: 44 };
+import Link from "next/link";
+import { getInvoices, type Invoice } from "@/lib/invoices";
+import { eurCents, formatDate } from "@/lib/money";
+import { safeLoad } from "@/lib/safe";
+import { togglePaid } from "./actions";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Invoices" };
 
-export default async function Invoices() {
-  const invoices = await getInvoices();
+const filters = [
+  { key: "all", label: "All" }, { key: "review", label: "To review" }, { key: "open", label: "Open" }, { key: "paid", label: "Paid" },
+] as const;
+type Filter = (typeof filters)[number]["key"];
+
+const sourceLabel: Record<Invoice["source"], string> = { manual: "Manual", photo: "Photo", email: "Email", amazon: "Amazon" };
+
+function statusBadge(i: Invoice) {
+  if (i.needsReview) return <span className="badge amber">Review</span>;
+  if (i.status === "paid") return <span className="badge ok">Paid</span>;
+  if (i.due && i.due < new Date().toISOString().slice(0, 10)) return <span className="badge danger">Overdue</span>;
+  return <span className="badge">Open</span>;
+}
+
+export default async function Invoices({ searchParams }: { searchParams: Promise<{ filter?: string }> }) {
+  const { filter: raw } = await searchParams;
+  const filter: Filter = filters.some((f) => f.key === raw) ? (raw as Filter) : "all";
+  const { data: invoices, error } = await safeLoad(() => getInvoices(filter), []);
+
   return (
-    <main>
-      <h1>Invoices</h1>
-      <form action={add} className="card grid" style={{ marginBottom: 16 }}>
-        <input name="sender" placeholder="Sender" required style={input} />
-        <input name="amount" placeholder="Amount (€)" inputMode="decimal" required style={input} />
-        <input name="due" type="date" style={input} />
-        <input name="iban" placeholder="IBAN" style={input} />
-        <input name="reference" placeholder="Reference" style={input} />
-        <button className="btn">Add</button>
-      </form>
-      <div style={{ display: "grid", gap: 12 }}>
+    <>
+      <div className="page-head">
+        <div><p className="eyebrow">Invoices</p><h1>Bills & receipts</h1><p>Imported from your mailbox, captured by photo or added by hand.</p></div>
+        <Link className="btn" href="/capture">Add invoice</Link>
+      </div>
+      <nav className="row" aria-label="Filter" style={{ marginBottom: 16 }}>
+        {filters.map((f) => (
+          <Link key={f.key} href={f.key === "all" ? "/invoices" : `/invoices?filter=${f.key}`}
+            className={`btn small ${f.key === filter ? "dark" : "secondary"}`} aria-current={f.key === filter ? "page" : undefined}>{f.label}</Link>
+        ))}
+      </nav>
+      {error && <p className="alert amber">{error}</p>}
+      <div className="list">
         {invoices.map((i) => (
-          <div key={i.id} className="card" style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center" }}>
-            <div><strong style={{ fontSize: "1.1rem" }}>{i.sender}</strong><small>Due {i.due ?? "–"} · {i.status}</small></div>
-            <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
-              <b>{i.amount.toFixed(2)} €</b>
-              {i.status === "open" && <form action={markPaid}><input type="hidden" name="id" value={i.id} /><button className="btn">Paid</button></form>}
+          <div key={i.id} className="list-item">
+            <Link href={`/invoices/${i.id}`} style={{ textDecoration: "none", minWidth: 0, flex: 1 }}>
+              <span className="row" style={{ gap: 8 }}><span className="title">{i.sender}</span>{statusBadge(i)}</span>
+              <span className="meta">
+                {i.due ? `Due ${formatDate(i.due)}` : "No due date"} · {sourceLabel[i.source]}{i.category ? ` · ${i.category}` : ""}
+              </span>
+            </Link>
+            <div className="row" style={{ gap: 8, justifyContent: "flex-end" }}>
+              <span className="amount">{eurCents(i.amountCents)}</span>
+              {i.status === "open" && !i.needsReview && (
+                <form action={togglePaid}><input type="hidden" name="id" value={i.id} /><input type="hidden" name="paid" value="true" />
+                  <button className="btn small secondary">Mark paid</button></form>
+              )}
             </div>
           </div>
         ))}
-        {invoices.length === 0 && <p>No invoices yet.</p>}
+        {!invoices.length && !error && <p className="empty">No invoices here yet. <Link href="/capture">Capture one</Link> or connect your mailbox in <Link href="/settings">Settings</Link>.</p>}
       </div>
-    </main>
+    </>
   );
 }
