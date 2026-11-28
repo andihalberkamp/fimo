@@ -30,7 +30,17 @@ const emptyDiagnostics = {
   tanMethods: [], selectedTanMethodId: null, tanMedia: [], selectedTanMedia: null, bankAnswers: [], bankMessages: [],
 };
 
+const persistMock = {
+  encryption: true, calls: [],
+  bankData: {
+    saveOverview: async (bank, accounts) => persistMock.calls.push(["saveOverview", bank, accounts.length]),
+    storePin: async (bank, pin, method, media) => persistMock.calls.push(["storePin", bank, pin, method, media]),
+  },
+  transfers: { runTriggers: async () => { persistMock.calls.push(["runTriggers"]); return 1; } },
+};
+
 function loadRoute(getAdapter, t) {
+  persistMock.calls = [];
   const logs = [];
   for (const level of ["info", "error"]) {
     t.mock.method(console, level, (message, attributes) => logs.push({ sink: "console", level, message, attributes }));
@@ -38,6 +48,9 @@ function loadRoute(getAdapter, t) {
   const route = compile("app/api/accounts/route.ts", {
     "@/lib/banks": { getAdapter },
     "@/lib/banks/errors": errorsModule,
+    "@/lib/bankData": persistMock.bankData,
+    "@/lib/transfers": persistMock.transfers,
+    "@/lib/crypto": { encryptionConfigured: () => persistMock.encryption },
     "@sentry/nextjs": { logger: {
       info: (message, attributes) => logs.push({ sink: "sentry", level: "info", message, attributes }),
       error: (message, attributes) => logs.push({ sink: "sentry", level: "error", message, attributes }),
@@ -81,12 +94,36 @@ test("successful fetch logs context without financial data, the PIN or bank text
   }, t);
   const response = await post(POST, { bank: "postbank", pin: "secret-pin", tanMethodId: 921 });
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), result);
+  assert.deepEqual(await response.json(), { ...result, persisted: { data: true, pin: false, triggers: 1, pinError: "" } });
+  assert.deepEqual(persistMock.calls, [["saveOverview", "postbank", 1], ["runTriggers"]], "PIN is not stored without opt-in");
   checkLog(logs, "info", {
     bank: "postbank", stage: "fetch_accounts", "http.response.status_code": 200,
     result: "done", tan_method_id: 921, fints_codes: "0020",
   });
   assert.doesNotMatch(JSON.stringify(logs), /secret-pin|private/);
+});
+
+test("the PIN is stored encrypted only on opt-in and after a successful fetch", async (t) => {
+  const done = { status: "done", accounts: [], ...emptyDiagnostics, selectedTanMethodId: 921, selectedTanMedia: "Phone" };
+  const { POST, logs } = loadRoute(() => ({ continueWithTan: async () => done }), t);
+  const json = await (await post(POST, { bank: "postbank", pin: "secret-pin", sessionId: "s1", savePin: true })).json();
+  assert.equal(json.persisted.pin, true);
+  assert.deepEqual(persistMock.calls.at(-1), ["storePin", "postbank", "secret-pin", 921, "Phone"]);
+  assert.doesNotMatch(JSON.stringify(logs), /secret-pin/);
+
+  persistMock.encryption = false;
+  const { POST: POST2 } = loadRoute(() => ({ continueWithTan: async () => done }), t);
+  const json2 = await (await post(POST2, { bank: "postbank", pin: "secret-pin", sessionId: "s1", savePin: true })).json();
+  persistMock.encryption = true;
+  assert.equal(json2.persisted.pin, false);
+  assert.match(json2.persisted.pinError, /ENCRYPTION_KEY/);
+  assert.ok(!persistMock.calls.some((c) => c[0] === "storePin"));
+
+  const pending = { status: "tan_required", sessionId: "s2", ...emptyDiagnostics };
+  const { POST: POST3 } = loadRoute(() => ({ fetchAccounts: async () => pending }), t);
+  const json3 = await (await post(POST3, { bank: "postbank", pin: "secret-pin", savePin: true })).json();
+  assert.equal(json3.persisted, undefined);
+  assert.deepEqual(persistMock.calls, [], "nothing is saved while a TAN is pending");
 });
 
 test("a session ID continues the TAN step with the PIN and TAN", async (t) => {

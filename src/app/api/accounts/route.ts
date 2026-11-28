@@ -2,6 +2,10 @@ import { NextResponse } from "next/server";
 import * as Sentry from "@sentry/nextjs";
 import { getAdapter } from "@/lib/banks";
 import { BankRequestError, describeCode } from "@/lib/banks/errors";
+import type { FetchResult } from "@/lib/banks/types";
+import { saveOverview, storePin } from "@/lib/bankData";
+import { encryptionConfigured } from "@/lib/crypto";
+import { runTriggers } from "@/lib/transfers";
 
 // Decoupled approval and multi-account fetches can take a while.
 export const maxDuration = 60;
@@ -10,6 +14,7 @@ const statusFor = { bank_rejected: 502, client: 502, tan_session: 410, login_gua
 
 // POST { bank, pin, tanMethodId?, tanMedia? } starts a fetch.
 // POST { bank, pin, sessionId, tan? } continues a pending TAN step (omit `tan` for app approval).
+// `savePin: true` stores the PIN encrypted for daily automatic balance checks once the fetch succeeds.
 export async function POST(req: Request) {
   const started = performance.now();
   const context = {
@@ -20,7 +25,7 @@ export async function POST(req: Request) {
   };
   try {
     const body = await req.json();
-    const { bank, pin, sessionId, tan, tanMethodId, tanMedia } = body;
+    const { bank, pin, sessionId, tan, tanMethodId, tanMedia, savePin } = body;
     context.bank = bank === "postbank" || bank === "unicredit" ? bank : "unknown";
     context.stage = "select_bank";
     const adapter = getAdapter(String(bank));
@@ -36,7 +41,8 @@ export async function POST(req: Request) {
         tanMedia: typeof tanMedia === "string" && tanMedia ? tanMedia : undefined,
       });
     }
-    const response = NextResponse.json(result);
+    const persisted = result.status === "done" ? await persist(String(bank), pin, result, savePin === true) : undefined;
+    const response = NextResponse.json(persisted ? { ...result, persisted } : result);
     const attributes = {
       ...context, "http.response.status_code": 200, duration_ms: performance.now() - started,
       result: result.status, tan_method_id: result.selectedTanMethodId ?? "",
@@ -63,6 +69,32 @@ export async function POST(req: Request) {
     const error = e instanceof Error ? e.message : "Request failed.";
     return NextResponse.json(bankError ? { error, stage: bankError.stage, ...bankError.diagnostics } : { error }, { status });
   }
+}
+
+// Saves balances and transactions, re-evaluates balance triggers and optionally stores the PIN.
+// Failures here never fail the fetch itself; the UI shows what was not saved.
+async function persist(bank: string, pin: string, result: Extract<FetchResult, { status: "done" }>, savePin: boolean) {
+  const out = { data: false, pin: false, triggers: 0, pinError: "" };
+  try {
+    await saveOverview(bank, result.accounts);
+    out.data = true;
+    out.triggers = await runTriggers();
+  } catch (e) {
+    console.error("Saving bank data failed", { bank, error_type: (e as Error).name });
+  }
+  if (savePin) {
+    if (!encryptionConfigured()) out.pinError = "ENCRYPTION_KEY is not configured, so the PIN was not saved.";
+    else {
+      try {
+        await storePin(bank, pin, result.selectedTanMethodId, result.selectedTanMedia);
+        out.pin = true;
+      } catch (e) {
+        out.pinError = "The PIN could not be saved.";
+        console.error("Storing the PIN failed", { bank, error_type: (e as Error).name });
+      }
+    }
+  }
+  return out;
 }
 
 const codesOf = (answers: { code: number }[]) =>
