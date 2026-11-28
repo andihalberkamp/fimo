@@ -7,7 +7,7 @@
 - Sentry (`@sentry/nextjs`) for error monitoring
 - Sanity CMS for the imprint and terms (AGB) pages
 - Neon (Postgres, EU region) via `@neondatabase/serverless`; idempotent schema in `scripts/db/schema.sql`
-- Claude API (`claude-opus-5-5`) for reading invoices; Microsoft Graph for the mailbox; Web Push (VAPID) for notifications
+- Claude API (`claude-sonnet-5-5`) for reading invoices; Microsoft Graph for the mailbox; Web Push (VAPID) for notifications
 - Daily Vercel Cron job (`vercel.json`)
 - Responsive: mobile, iPad, desktop; installable as PWA
 - Repo: https://github.com/andihalberkamp/fimo

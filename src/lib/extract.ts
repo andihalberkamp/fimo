@@ -84,7 +84,7 @@ export async function extractInvoice(input: ExtractionInput, client = new Anthro
   content.push({ type: "text", text: `Extract the payment data. Today is ${new Date().toISOString().slice(0, 10)}.` });
 
   const response = await client.beta.messages.parse({
-    model: process.env.ANTHROPIC_MODEL || "claude-opus-5-5",
+    model: process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5",
     max_tokens: 16000,
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",

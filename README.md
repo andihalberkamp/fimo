@@ -57,7 +57,7 @@ Open http://localhost:3000. Sign in with the password you set in `APP_PASSWORD`,
 | `UNICREDIT_FINTS_URL`, `_USER`, `_BLZ` | FinTS settings for UniCredit |
 | `ENCRYPTION_KEY` | 32 random bytes, base64 (`openssl rand -base64 32`); encrypts stored PINs and the mail refresh token |
 | `ANTHROPIC_API_KEY` | Claude API key for reading invoices (photo, PDF, email) |
-| `ANTHROPIC_MODEL` | Optional model override; default `claude-opus-5-5` |
+| `ANTHROPIC_MODEL` | Optional model override; default `claude-sonnet-5-5` |
 | `MS_CLIENT_ID`, `MS_CLIENT_SECRET` | Microsoft app registration for the mailbox |
 | `MS_TENANT` | Optional; default `consumers` (Hotmail/Outlook.com accounts) |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web push keys (`npx web-push generate-vapid-keys`) and a `mailto:` contact |
@@ -95,7 +95,7 @@ To check whether a bank accepts the product ID without using your PIN, run `npm 
 
 **Capture** (camera button) takes a photo or a PDF/image upload. Photos are downsized in the browser and scanned for a GiroCode (EPC QR) on the device. Without one, the file goes to Claude, which returns sender, amount, IBAN, reference, invoice and due dates and a category. You always see the result in a form and save it yourself.
 
-**Mailbox import** searches your Hotmail/Outlook.com inbox every morning, or on demand under Settings → *Search now*. It looks for mails with invoice words and attachments, plus Amazon order mails, which are read from their text. Imported invoices are marked **Review** and don't count as open until you confirm them. Each mail attachment is read once: invoices are deduplicated by message and attachment ID, and non-invoices are remembered in `mail_seen`. One run reads at most 20 documents and stops after a time budget; the rest follows next time. With `claude-opus-5-5`, one invoice costs roughly 2–5 cents. Set `ANTHROPIC_MODEL` to change the model.
+**Mailbox import** searches your Hotmail/Outlook.com inbox every morning, or on demand under Settings → *Search now*. It looks for mails with invoice words and attachments, plus Amazon order mails, which are read from their text. Imported invoices are marked **Review** and don't count as open until you confirm them. Each mail attachment is read once: invoices are deduplicated by message and attachment ID, and non-invoices are remembered in `mail_seen`. One run reads at most 20 documents and stops after a time budget; the rest follows next time. With the default `claude-sonnet-5-5`, one invoice costs roughly 1–2.5 cents (`claude-opus-5-5`: 2–5 cents). Set `ANTHROPIC_MODEL` to change the model.
 
 Set up the mailbox once:
 
