@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { sessionToken } from "@/lib/auth";
+import { getToken } from "next-auth/jwt";
 
 const open = ["/login", "/imprint", "/terms", "/logo.svg"];
 
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
-  if (open.includes(pathname)) return NextResponse.next();
-  if (req.cookies.get("fimo_session")?.value === (await sessionToken())) return NextResponse.next();
+  if (open.includes(pathname) || pathname.startsWith("/api/auth/")) return NextResponse.next();
+  if (process.env.SESSION_SECRET && await getToken({ req, secret: process.env.SESSION_SECRET })) {
+    return NextResponse.next();
+  }
   return NextResponse.redirect(new URL("/login", req.url));
 }
 

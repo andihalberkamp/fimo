@@ -11,7 +11,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body>
         <header><img src="/logo.svg" alt="fimo" /><nav style={{ display: "flex", gap: 8 }}><a className="btn" href="/invoices">Invoices</a><a className="btn" href="/accounts">Accounts</a></nav></header>
         {children}
-        <footer><Link href="/imprint">Imprint</Link><Link href="/terms">Terms</Link></footer>
+        <footer><Link href="/imprint">Imprint</Link><Link href="/terms">Terms</Link><a href="/api/auth/signout">Sign out</a></footer>
       </body>
     </html>
   );

@@ -1,26 +1,22 @@
-import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
-import { sessionToken } from "@/lib/auth";
-
-async function login(form: FormData) {
-  "use server";
-  if (form.get("password") !== process.env.APP_PASSWORD) redirect("/login?error=1");
-  (await cookies()).set("fimo_session", await sessionToken(), {
-    httpOnly: true, secure: true, sameSite: "lax", maxAge: 60 * 60 * 24 * 7, path: "/",
-  });
-  redirect("/");
-}
+import { LoginForm } from "@/components/LoginForm";
+import { googleEnabled } from "@/lib/auth";
 
 export default async function Login({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { error } = await searchParams;
   return (
-    <main>
-      <form action={login} className="card" style={{ maxWidth: 380, margin: "48px auto", display: "grid", gap: 12 }}>
-        <h1>Sign in</h1>
-        <input name="password" type="password" placeholder="Password" required style={{ padding: 14, borderRadius: 12, border: "1px solid var(--line)" }} />
-        {error && <small>Wrong password.</small>}
-        <button className="btn">Continue</button>
-      </form>
+    <main className="login-page">
+      <div className="login-intro">
+        <p className="login-eyebrow">Financial monitoring, simplified</p>
+        <h1>Your finances.<br /><span>In focus.</span></h1>
+        <p>Keep track of invoices and connected accounts, all in one place.</p>
+        <div className="login-features"><span>Invoices</span><span>Accounts</span><span>Overview</span></div>
+      </div>
+      <LoginForm
+        googleEnabled={googleEnabled}
+        passwordEnabled={Boolean(process.env.APP_PASSWORD && process.env.SESSION_SECRET)}
+        error={error === "AccessDenied" ? "This Google account is not allowed to sign in." :
+          error ? "Sign-in failed. Please try again." : undefined}
+      />
     </main>
   );
 }

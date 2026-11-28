@@ -10,7 +10,7 @@
 
 | Area | Status |
 |------|--------|
-| Password login (single user) | Implemented, untested |
+| Google and password login (single user) | Implemented; live Google verification pending |
 | Invoices: create, list, mark as paid | Implemented, untested |
 | Dashboard (open total, due soon, paid this month) | Implemented, untested |
 | Read-only bank access via FinTS (Postbank, UniCredit) | Implemented, untested against a real bank |
@@ -33,14 +33,17 @@ cp .env.example .env.local   # then fill in the values
 npm run dev
 ```
 
-Open http://localhost:3000. You will be asked for the password you set in `APP_PASSWORD`.
+Open http://localhost:3000. Sign in with the password you set in `APP_PASSWORD`, or configure Google sign-in below. Leave `APP_PASSWORD` empty to use Google only.
 
 ### Environment variables
 
 | Variable | Purpose |
 |----------|---------|
-| `APP_PASSWORD` | Login password |
-| `SESSION_SECRET` | Long random string used to sign the session |
+| `APP_PASSWORD` | Optional login password; leave empty for Google only |
+| `SESSION_SECRET` | Required long random secret used to encrypt sessions |
+| `NEXTAUTH_URL` | Canonical app URL, e.g. `http://localhost:3000` or your production HTTPS origin |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth web application credentials (optional) |
+| `GOOGLE_ALLOWED_EMAIL` | The one verified Google email allowed to access this private app |
 | `DATABASE_URL` | Neon connection string |
 | `NEXT_PUBLIC_SENTRY_DSN` | Sentry DSN (optional) |
 | `NEXT_PUBLIC_SANITY_PROJECT_ID`, `NEXT_PUBLIC_SANITY_DATASET` | Sanity project for the legal pages |
@@ -49,6 +52,23 @@ Open http://localhost:3000. You will be asked for the password you set in `APP_P
 | `UNICREDIT_FINTS_URL`, `_USER`, `_BLZ` | FinTS settings for UniCredit |
 
 The bank code (BLZ) is part of your IBAN (characters 5 to 12). Look up the FinTS URL in your bank's online banking help.
+
+`FINTS_PRODUCT_ID` must contain the product registration number issued for Fimo through the [official FinTS registration process](https://www.fints.org/de/hersteller/produktregistrierung). The bank's return code `9078` means that it rejected the software registration; `3079` asks you to contact the software provider. Replace an example or unrecognized ID with the assigned registration number and restart the app. The app reports this configuration problem explicitly without logging the product ID or bank credentials.
+
+### Google sign-in
+
+Create an OAuth client of type **Web application** in [Google Cloud Console](https://console.cloud.google.com/apis/credentials), configure its consent screen, and add your Google account as a test user if the app is in testing mode. Register these authorized redirect URIs:
+
+- `http://localhost:3000/api/auth/callback/google`
+- `https://demicampo.de/api/auth/callback/google`
+
+These URLs follow the [NextAuth Google provider setup](https://next-auth.js.org/providers/google). Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_ALLOWED_EMAIL`, `SESSION_SECRET` and `NEXTAUTH_URL` locally and in Vercel, then restart/redeploy. Google sign-in stays disabled until its credentials, allowed email and session secret are present. Other Google accounts and unverified emails are rejected.
+
+Use `NEXTAUTH_URL=https://demicampo.de` in production and `http://localhost:3000` locally. Redirect URIs must be registered in addition to JavaScript origins.
+
+Both sign-in methods use encrypted, HTTP-only sessions lasting seven days, with secure cookies over HTTPS. No Google access or refresh tokens are stored. Existing password sessions are invalidated by this change; sign in again. Use **Sign out** in the footer to clear your session. Rotate `SESSION_SECRET` to invalidate all sessions immediately, including after changing the allowed email or password.
+
+Run `npm test` for authentication checks and `npx tsc --noEmit` for type checking. A full Google sign-in must also be checked with real OAuth credentials and the registered callback URL.
 
 ### Database
 
@@ -88,6 +108,8 @@ Import the repository in Vercel and add the variables above. Mark them as **Sens
 The browser, Node.js server and edge middleware use `demicampo/fimo`. Set `NEXT_PUBLIC_SENTRY_DSN` in `.env.local` and in Vercel before building. Leave it empty to run without sending telemetry.
 
 The SDK captures errors and samples all traces in development and 10% in production. Logs sent with `Sentry.logger` use the SDK's default log capture; console logging is not enabled. Session Replay samples 10% of sessions and all sessions with errors, with text and inputs masked and media blocked. Automatic collection of user identity, cookies, HTTP headers/bodies, URL query values, database values and local variables is disabled. Error messages and manually attached context still need to exclude financial data and credentials.
+
+`POST /api/accounts` emits one structured log per fetch to both the server console (the terminal running `npm run dev` locally) and Sentry: info on success and error on failure, including the known bank (or `unknown`), processing stage, HTTP status and duration in milliseconds. Failure logs include the error type and FinTS return codes from all response segments, with standard descriptions where available. Code 9050 is reported as a partially failed message, without the library's misleading signature-error label. These logs omit PINs, balances, transactions and upstream error text. In Sentry Logs, filter by `http.route:/api/accounts` and the message `Bank account fetch failed` to investigate failures.
 
 For readable production stack traces, set a build-time `SENTRY_AUTH_TOKEN` for **demicampo** with source-map upload permissions. Keep it out of `NEXT_PUBLIC_*` variables and Git. `next build` uploads source maps and identifies the release from the Git commit (or `SENTRY_RELEASE` when supplied). Vercel's public environment identifies preview and production events; other hosts use `NODE_ENV`.
 
