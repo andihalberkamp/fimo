@@ -35,8 +35,9 @@ const persistMock = {
   bankData: {
     saveOverview: async (bank, accounts) => persistMock.calls.push(["saveOverview", bank, accounts.length]),
     storePin: async (bank, pin, method, media) => persistMock.calls.push(["storePin", bank, pin, method, media]),
+    categorize: (t) => (t.amount > 0 ? "Incoming" : "Other"),
   },
-  transfers: { runTriggers: async () => { persistMock.calls.push(["runTriggers"]); return 1; } },
+  transfers: { runTriggers: async (_today, passed) => { persistMock.calls.push(passed ? ["runTriggers", passed] : ["runTriggers"]); return 1; } },
 };
 
 function loadRoute(getAdapter, t) {
@@ -94,7 +95,8 @@ test("successful fetch logs context without financial data, the PIN or bank text
   }, t);
   const response = await post(POST, { bank: "postbank", pin: "secret-pin", tanMethodId: 921 });
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { ...result, persisted: { data: true, pin: false, triggers: 1, pinError: "" } });
+  const categorized = result.accounts.map((a) => ({ ...a, transactions: a.transactions.map((x) => ({ ...x, category: "Other" })) }));
+  assert.deepEqual(await response.json(), { ...result, accounts: categorized, persisted: { data: true, pin: false, triggers: 1, pinError: "", stored: true } });
   assert.deepEqual(persistMock.calls, [["saveOverview", "postbank", 1], ["runTriggers"]], "PIN is not stored without opt-in");
   checkLog(logs, "info", {
     bank: "postbank", stage: "fetch_accounts", "http.response.status_code": 200,
@@ -124,6 +126,21 @@ test("the PIN is stored encrypted only on opt-in and after a successful fetch", 
   const json3 = await (await post(POST3, { bank: "postbank", pin: "secret-pin", savePin: true })).json();
   assert.equal(json3.persisted, undefined);
   assert.deepEqual(persistMock.calls, [], "nothing is saved while a TAN is pending");
+});
+
+test("store: false passes bank data through without saving balances, transactions or the PIN", async (t) => {
+  const done = {
+    status: "done", ...emptyDiagnostics, selectedTanMethodId: 921,
+    accounts: [{ iban: "DE02A", label: "Giro", currency: "EUR", balance: 1234.5, transactions: [{ date: "2026-12-01", amount: 20, counterparty: "X", reference: "Gehalt" }] }],
+  };
+  const { POST } = loadRoute(() => ({ fetchAccounts: async () => done }), t);
+  const json = await (await post(POST, { bank: "postbank", pin: "secret-pin", savePin: true, store: false })).json();
+  assert.equal(json.accounts[0].transactions[0].category, "Incoming");
+  assert.deepEqual(json.persisted, { data: false, pin: false, triggers: 1, pinError: "", stored: false });
+  assert.equal(persistMock.calls.length, 1, "neither saveOverview nor storePin ran");
+  const [name, passed] = persistMock.calls[0];
+  assert.equal(name, "runTriggers");
+  assert.deepEqual(passed.map((b) => [b.bank, b.iban, b.balanceCents]), [["postbank", "DE02A", 123450]]);
 });
 
 test("a session ID continues the TAN step with the PIN and TAN", async (t) => {

@@ -7,6 +7,6 @@ import { mailConfigured } from "@/lib/mail/graph";
 export const GET = apiRoute("me", async (_req, { device }) => ({
   apiVersion: API_VERSION,
   device: { id: device.id, name: device.name },
-  features: { extraction: extractionConfigured(), mailbox: mailConfigured(), pinStorage: encryptionConfigured() },
+  features: { extraction: extractionConfigured(), mailbox: mailConfigured(), pinStorage: encryptionConfigured(), localBankData: true },
   banks: ["postbank", "unicredit"],
 }));

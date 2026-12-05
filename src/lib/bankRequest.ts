@@ -1,8 +1,8 @@
 import * as Sentry from "@sentry/nextjs";
 import { getAdapter } from "@/lib/banks";
 import { BankRequestError, describeCode } from "@/lib/banks/errors";
-import type { FetchResult } from "@/lib/banks/types";
-import { saveOverview, storePin } from "@/lib/bankData";
+import type { AccountOverview, FetchResult } from "@/lib/banks/types";
+import { categorize, saveOverview, storePin } from "@/lib/bankData";
 import { encryptionConfigured } from "@/lib/crypto";
 import { runTriggers } from "@/lib/transfers";
 
@@ -12,6 +12,8 @@ const statusFor = { bank_rejected: 502, client: 502, tan_session: 410, login_gua
 // { bank, pin, tanMethodId?, tanMedia? } starts a fetch.
 // { bank, pin, sessionId, tan? } continues a pending TAN step (omit `tan` for app approval).
 // `savePin: true` stores the PIN encrypted for daily automatic balance checks once the fetch succeeds.
+// `store: false` (the iPhone and iPad apps, which keep bank data on the device) saves nothing: no
+// balances, no transactions, no PIN. Balance triggers are still checked against the fetched balances.
 export async function handleBankRequest(readBody: () => Promise<any>, route: string): Promise<{ status: number; body: unknown }> {
   const started = performance.now();
   const context = {
@@ -23,11 +25,12 @@ export async function handleBankRequest(readBody: () => Promise<any>, route: str
   try {
     const body = await readBody();
     const { bank, pin, sessionId, tan, tanMethodId, tanMedia, savePin } = body;
+    const store = body.store !== false;
     context.bank = bank === "postbank" || bank === "unicredit" ? bank : "unknown";
     context.stage = "select_bank";
     const adapter = getAdapter(String(bank));
     if (typeof pin !== "string" || !pin) throw new Error("Enter your PIN.");
-    let result;
+    let result: FetchResult;
     if (sessionId) {
       context.stage = "continue_tan";
       result = await adapter.continueWithTan(String(sessionId), pin, typeof tan === "string" ? tan : undefined);
@@ -38,7 +41,10 @@ export async function handleBankRequest(readBody: () => Promise<any>, route: str
         tanMedia: typeof tanMedia === "string" && tanMedia ? tanMedia : undefined,
       });
     }
-    const persisted = result.status === "done" ? await persist(String(bank), pin, result, savePin === true) : undefined;
+    if (result.status === "done") result = { ...result, accounts: withCategories(result.accounts) };
+    const persisted = result.status !== "done" ? undefined
+      : store ? await persist(String(bank), pin, result, savePin === true)
+      : await passThrough(String(bank), result);
     const attributes = {
       ...context, "http.response.status_code": 200, duration_ms: performance.now() - started,
       result: result.status, tan_method_id: result.selectedTanMethodId ?? "",
@@ -70,7 +76,7 @@ export async function handleBankRequest(readBody: () => Promise<any>, route: str
 // Saves balances and transactions, re-evaluates balance triggers and optionally stores the PIN.
 // Failures here never fail the fetch itself; the UI shows what was not saved.
 async function persist(bank: string, pin: string, result: Extract<FetchResult, { status: "done" }>, savePin: boolean) {
-  const out = { data: false, pin: false, triggers: 0, pinError: "" };
+  const out = { data: false, pin: false, triggers: 0, pinError: "", stored: true };
   try {
     await saveOverview(bank, result.accounts);
     out.data = true;
@@ -92,6 +98,25 @@ async function persist(bank: string, pin: string, result: Extract<FetchResult, {
   }
   return out;
 }
+
+// Not stored: only the balance triggers see the balances, for this one check.
+async function passThrough(bank: string, result: Extract<FetchResult, { status: "done" }>) {
+  const out = { data: false, pin: false, triggers: 0, pinError: "", stored: false };
+  const takenAt = new Date().toISOString();
+  const balances = result.accounts.filter((a) => a.balance !== null).map((a) => ({
+    bank, iban: a.iban ?? a.label, label: a.label, currency: a.currency, balanceCents: Math.round((a.balance ?? 0) * 100), takenAt,
+  }));
+  try {
+    out.triggers = await runTriggers(undefined, balances);
+  } catch (e) {
+    console.error("Checking balance triggers failed", { bank, error_type: (e as Error).name });
+  }
+  return out;
+}
+
+// The app stores transactions itself, so it gets the same spending category the server would save.
+const withCategories = (accounts: AccountOverview[]) =>
+  accounts.map((a) => ({ ...a, transactions: a.transactions.map((t) => ({ ...t, category: categorize(t) })) }));
 
 const codesOf = (answers: { code: number }[]) =>
   Array.from(new Set(answers.map((a) => String(a.code).padStart(4, "0"))));

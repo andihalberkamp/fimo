@@ -27,7 +27,7 @@ Only SHA-256 hashes of codes and tokens are stored on the server.
 
 | Method and path | Body | Response |
 |---|---|---|
-| `GET /me` | | `{ apiVersion, device, features: { extraction, mailbox, pinStorage }, banks }` |
+| `GET /me` | | `{ apiVersion, device, features: { extraction, mailbox, pinStorage, localBankData }, banks }` |
 | `GET /dashboard` | | `{ stats, balances, months, categories, transfers, upcoming, notifications }` |
 | `GET /invoices?filter=all\|open\|review\|paid` | | `{ invoices: Invoice[] }` |
 | `POST /invoices` | multipart: invoice fields, optional `file`, `source=photo\|manual` | `201 { id }` |
@@ -53,4 +53,6 @@ Only SHA-256 hashes of codes and tokens are stored on the server.
 **Bank fetch:** `{ bank, pin, tanMethodId?, tanMedia?, savePin? }` starts a fetch, and `{ bank, pin, sessionId, tan? }` continues a TAN step (omit `tan` for app approval and poll after `pollAfterSeconds`). The response has `status: "done"` with `accounts`, or `status: "tan_required"` with the challenge. Diagnostics (`bankAnswers`, `tanMethods`, …) are included in both cases and in errors. Rules:
 - The PIN is sent with each call and never stored, unless `savePin: true` and the server has `ENCRYPTION_KEY`.
 - Apps must keep the PIN in memory only while a TAN step is pending.
+- `store: false` saves nothing on the server: no balances, no transactions, no PIN (`savePin` is ignored). Scheduled balance triggers of that bank are checked once against the fetched balances; a transfer that fires keeps no balance and its notification quotes only the threshold. `persisted.stored` is `false`. The iPhone and iPad apps send it and keep the data on the device; servers that support it report `features.localBankData: true`.
+- Each transaction in `accounts` carries `category`, the spending category the server would store.
 - Apps must never retry a failed login automatically. The server blocks a bank for 30 minutes after two rejected logins (`429`).

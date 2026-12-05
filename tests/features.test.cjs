@@ -97,6 +97,11 @@ test("date and balance triggers fire only when due", () => {
   assert.deepEqual(fired.map((f) => f.id), ["d1", "b1"]);
   assert.equal(fired[1].balanceCents, 100000);
   assert.match(fired[1].reason, /reached/);
+  // Balances that only passed through (a device keeping its bank data) are not recorded or quoted.
+  const quiet = evaluateTriggers(transfers, balances, "2026-11-28", false).find((f) => f.id === "b1");
+  assert.equal(quiet.balanceCents, null);
+  assert.match(quiet.reason, /^Balance reached 1\.000,00/);
+  assert.doesNotMatch(quiet.reason, /Balance \d/);
 });
 
 test("mail classification picks invoices and Amazon orders", () => {
