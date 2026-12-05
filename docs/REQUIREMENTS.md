@@ -14,7 +14,7 @@
 - Language: everything in the codebase (code, comments, docs, UI) is English
 
 ## 2. Design
-- Colors: white (main), mahogany brown `#4A1D14` (brand, navigation, buttons), copper `#A85A3C` (secondary accents), dark brown `#24120D` (text). Type: Inter for text, Fraunces (serif) for page titles and key figures.
+- Colors: white (main), mahogany brown `#4A1D14` (brand, navigation, buttons), copper `#A85A3C` (secondary accents), dark brown `#24120D` (text). Type: Inter for text, Fraunces (serif) for page titles and figures, IBM Plex Mono for dates and references. Layout "The Ledger": a masthead with numbered navigation and a round capture seal instead of a sidebar, ruled and numbered sections instead of cards, key figures as a ticker strip, ledger lines with dotted leaders, status as stamps, a floating dock on phones.
 - Modern, calm, lots of whitespace, touch targets of at least 44 px
 - Logo: `public/logo.svg`
 

@@ -1,7 +1,7 @@
 import { eurCents } from "@/lib/money";
 import type { CategorySpend, MonthSpend } from "@/lib/dashboard";
 
-// Single-series magnitude charts: black marks, the current month in accessible amber.
+// Single-series magnitude charts: hatched mahogany columns, the current month solid.
 // Every mark has a hover/focus tooltip, and each chart has a table view.
 
 export function MonthlySpendChart({ data }: { data: MonthSpend[] }) {
