@@ -1,5 +1,7 @@
 import MailSyncButton from "@/components/MailSyncButton";
 import PushSettings from "@/components/PushSettings";
+import UiModeToggle from "@/components/UiModeToggle";
+import { listDevices } from "@/lib/apiAuth";
 import { listCredentials } from "@/lib/bankData";
 import { encryptionConfigured } from "@/lib/crypto";
 import { extractionConfigured } from "@/lib/extract";
@@ -7,7 +9,7 @@ import { getMailAccount, mailConfigured } from "@/lib/mail/graph";
 import { formatDate } from "@/lib/money";
 import { pushConfigured } from "@/lib/notify";
 import { safeLoad } from "@/lib/safe";
-import { disconnectMailbox, forgetPin } from "./actions";
+import { disconnectDevice, disconnectMailbox, forgetPin } from "./actions";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Settings" };
@@ -22,7 +24,8 @@ const mailMessages: Record<string, [string, string]> = {
 
 export default async function Settings({ searchParams }: { searchParams: Promise<{ mail?: string }> }) {
   const { mail: mailStatus } = await searchParams;
-  const { data, error } = await safeLoad(async () => ({ creds: await listCredentials(), mail: await getMailAccount() }), { creds: [], mail: null });
+  const { data, error } = await safeLoad(async () => ({ creds: await listCredentials(), mail: await getMailAccount(), devices: await listDevices() }),
+    { creds: [], mail: null, devices: [] });
   const checks: [string, boolean, string][] = [
     ["Database", !!process.env.DATABASE_URL, "DATABASE_URL"],
     ["Encryption for stored secrets", encryptionConfigured(), "ENCRYPTION_KEY"],
@@ -38,6 +41,10 @@ export default async function Settings({ searchParams }: { searchParams: Promise
       <div className="page-head"><div><p className="eyebrow">Settings</p><h1>Settings</h1></div></div>
       {error && <p className="alert amber" style={{ marginBottom: 16 }}>{error}</p>}
       <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,420px),1fr))", alignItems: "start" }}>
+        <section className="card stack">
+          <h2>Display</h2>
+          <UiModeToggle variant="settings" />
+        </section>
         <section className="card stack">
           <h2>Notifications</h2>
           <p className="muted" style={{ margin: 0 }}>Get notified about new invoices, transfers that are ready and bank checks that need you.</p>
@@ -81,6 +88,22 @@ export default async function Settings({ searchParams }: { searchParams: Promise
               ))}
             </div>
           ) : <p className="empty">No PIN stored. Opt in when fetching on the Accounts page.</p>}
+        </section>
+
+        <section className="card stack">
+          <h2>Connected apps</h2>
+          <p className="muted" style={{ margin: 0 }}>iPhone, iPad and Mac apps signed in to fimo. Disconnecting signs the device out on its next request.</p>
+          {data.devices.length ? (
+            <div className="list">
+              {data.devices.map((d) => (
+                <div key={d.id} className="list-item">
+                  <div><span className="title">{d.name}</span>
+                    <span className="meta">Connected {formatDate(d.createdAt)} · {d.lastUsedAt ? `last used ${formatDate(d.lastUsedAt)}` : "not used yet"}</span></div>
+                  <form action={disconnectDevice}><input type="hidden" name="id" value={d.id} /><button className="btn danger small">Disconnect</button></form>
+                </div>
+              ))}
+            </div>
+          ) : <p className="empty">No app connected. Sign in from the fimo app with this server&apos;s address.</p>}
         </section>
 
         <section className="card stack">

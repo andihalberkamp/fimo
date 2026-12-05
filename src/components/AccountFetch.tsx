@@ -1,8 +1,10 @@
 "use client";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { AccountOverview, BankDiagnostics, FetchResult, TanChallenge } from "@/lib/banks/types";
 import { eur } from "@/lib/money";
+import { canPayAgain, payAgainHref } from "@/lib/payAgain";
 
 type Bank = "postbank" | "unicredit";
 type ErrorBody = Partial<BankDiagnostics> & { error: string; stage?: string };
@@ -59,8 +61,8 @@ export default function AccountFetch({ storedBanks, encryption }: { storedBanks:
       });
       const j = (await r.json()) as (FetchResult & { persisted?: Persisted }) | ErrorBody;
       if (run !== runRef.current) return;
-      const { bankAnswers, bankMessages, tanMethods, selectedTanMethodId, tanMedia: media, selectedTanMedia } = j;
-      setDiag({ bankAnswers, bankMessages, tanMethods, selectedTanMethodId, tanMedia: media, selectedTanMedia,
+      const { bankAnswers, bankMessages, tanMethods, selectedTanMethodId, tanMedia: media, selectedTanMedia, decodeFailure } = j;
+      setDiag({ bankAnswers, bankMessages, tanMethods, selectedTanMethodId, tanMedia: media, selectedTanMedia, decodeFailure,
         stage: "stage" in j ? j.stage : undefined });
       if (!r.ok || "error" in j) { setErr("error" in j ? j.error : "Request failed."); finish(); return; }
       if (j.status === "done") {
@@ -147,7 +149,7 @@ export default function AccountFetch({ storedBanks, encryption }: { storedBanks:
       </form>
 
       {challenge && (
-        <form onSubmit={submitTan} className="card stack" style={{ gap: 12, borderColor: "var(--amber)" }}>
+        <form onSubmit={submitTan} className="card stack" style={{ gap: 12, borderColor: "var(--attention-line)", background: "var(--attention-soft)" }}>
           <div className="row"><span className="badge amber">{challenge.decoupled ? "App approval" : "TAN"}</span>
             <b>{challenge.decoupled ? "Approve in your banking app" : "Enter the TAN"}</b></div>
           {challenge.challenge && <span style={{ whiteSpace: "pre-wrap" }}>{challenge.challenge}</span>}
@@ -188,17 +190,33 @@ export default function AccountFetch({ storedBanks, encryption }: { storedBanks:
             {a.transactions.map((t, j) => (
               <div key={j} className="list-item">
                 <div style={{ minWidth: 0 }}><span className="title">{t.counterparty || "–"}</span><span className="meta">{t.date} · {t.reference}</span></div>
-                <span className={`amount ${t.amount >= 0 ? "pos" : "neg"}`}>{eur(t.amount, a.currency)}</span>
+                <div className="row" style={{ gap: 12, flexWrap: "nowrap" }}>
+                  <span className={`amount ${t.amount >= 0 ? "pos" : "neg"}`}>{eur(t.amount, a.currency)}</span>
+                  {a.currency === "EUR" && canPayAgain(t) && (
+                    <Link className="btn secondary small" href={payAgainHref(t)}
+                      title={t.counterpartyIban ? "Schedule this payment again" : "Schedule this payment again (enter the IBAN, the bank did not report it)"}>
+                      Pay again
+                    </Link>
+                  )}
+                </div>
               </div>
             ))}
           </div>
         </section>
       ))}
 
-      {(diag.bankAnswers?.length || diag.bankMessages?.length) ? (
+      {(diag.bankAnswers?.length || diag.bankMessages?.length || diag.decodeFailure) ? (
         <details className="card flat" open={!!err}>
           <summary>Bank messages{diag.stage ? ` (failed at ${diag.stage})` : ""}</summary>
           {diag.bankMessages?.map((m, i) => <p key={i}><b>{m.subject}</b><br />{m.text}</p>)}
+          {diag.decodeFailure && (
+            <div className="stack" style={{ gap: 6, marginBottom: 12 }}>
+              <small className="muted">Reply outline for troubleshooting: segment names and lengths only, no account data.</small>
+              <pre style={{ margin: 0, padding: 12, maxHeight: 320, overflow: "auto", background: "var(--white)", border: "1px solid var(--line)", borderRadius: 12, fontSize: ".75rem", whiteSpace: "pre-wrap" }}>
+                {[`Failed in lib-fints: ${diag.decodeFailure.trace}`, ...diag.decodeFailure.replies.flatMap((r, i) => [`— reply ${i + 1} —`, ...r])].join("\n")}
+              </pre>
+            </div>
+          )}
           <div className="table-wrap">
             <table className="table">
               <thead><tr><th>Step</th><th>Code</th><th>Text</th></tr></thead>

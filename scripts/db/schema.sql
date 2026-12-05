@@ -135,3 +135,22 @@ CREATE TABLE IF NOT EXISTS notifications (
   url text NOT NULL DEFAULT '/',
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Device tokens of the native fimo apps (only SHA-256 hashes are stored)
+CREATE TABLE IF NOT EXISTS api_tokens (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text NOT NULL,
+  token_hash text NOT NULL UNIQUE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  last_used_at timestamptz,
+  revoked_at timestamptz
+);
+
+-- One-time sign-in codes for the apps, exchanged once with a PKCE verifier within five minutes
+CREATE TABLE IF NOT EXISTS api_auth_codes (
+  code_hash text PRIMARY KEY,
+  code_challenge text NOT NULL,
+  device_name text NOT NULL,
+  expires_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);

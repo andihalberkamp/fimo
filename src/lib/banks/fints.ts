@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { FinTSClient, FinTSConfig } from "lib-fints";
+import { FinTSClient, FinTSConfig, HttpClient, Message } from "lib-fints";
 import type { BankAccount, ClientResponse, Statement } from "lib-fints";
+import { isValidIban, normalizeIban } from "@/lib/epc";
 import { BankRequestError, loginFailureCodes } from "./errors";
+import {
+  checkFintsReply, libraryTrace, looksLikeBase64, NotFintsReplyError, outlineFintsText, repairFintsText, serverPageError,
+} from "./fintsRepair";
 import type {
   AccountOverview, BankAdapter, BankAnswerInfo, BankDiagnostics, FetchOptions, FetchResult, Transaction,
 } from "./types";
@@ -13,6 +17,40 @@ export type FintsClientLike = Pick<FinTSClient,
   "config" | "synchronize" | "synchronizeWithTan" | "selectTanMethod" | "selectTanMedia" |
   "canGetAccountStatements" | "getAccountStatements" | "getAccountStatementsWithTan">;
 export type ClientFactory = (cfg: Config, pin: string) => FintsClientLike;
+
+// Repair bank replies before lib-fints decodes them (see fintsRepair.ts). Installed once per process.
+const decodeKey = Symbol.for("fimo.fintsRepair");
+const MessageClass = Message as unknown as Record<symbol, boolean> & { decode: (text: string, parted?: string) => Message };
+// Outlines of the latest replies (segment names and lengths only), shown when decoding fails.
+let recentReplies: string[][] = [];
+if (!MessageClass[decodeKey]) {
+  const original = MessageClass.decode.bind(Message);
+  MessageClass.decode = (text, parted) => {
+    const repaired = repairFintsText(text);
+    recentReplies = [...recentReplies.slice(-1), outlineFintsText(repaired)];
+    checkFintsReply(text);
+    return original(repaired, parted);
+  };
+  MessageClass[decodeKey] = true;
+}
+
+// lib-fints' HttpClient base64-decodes any 200 reply, so an HTML page from the bank's web server or
+// firewall turns into garbage. This copy of sendMessage (lib-fints 1.5.3, without debug output)
+// reads the body first and reports such a page in plain words. Installed once per process.
+const httpKey = Symbol.for("fimo.fintsHttp");
+type Sendable = { encode(): string; supportsPartedResponseSegments?: boolean; orderResponseSegId?: string };
+const HttpProto = (HttpClient as unknown as { prototype?: Record<symbol, boolean> & { url: string; sendMessage(m: Sendable): Promise<Message> } })?.prototype;
+if (HttpProto && !HttpProto[httpKey]) {
+  HttpProto.sendMessage = async function (this: { url: string }, message: Sendable) {
+    const body = Buffer.from(message.encode(), "latin1").toString("base64");
+    const response = await fetch(this.url, { method: "POST", headers: { "Content-Type": "text/plain" }, body });
+    const text = await response.text();
+    if (!response.ok || !looksLikeBase64(text)) throw serverPageError(response.status, text);
+    const decoded = Buffer.from(text, "base64").toString("latin1");
+    return MessageClass.decode(decoded, message.supportsPartedResponseSegments ? message.orderResponseSegId : undefined);
+  };
+  HttpProto[httpKey] = true;
+}
 
 const PRODUCT_VERSION = "0.1.0";
 const SESSION_TTL_MS = 5 * 60_000;
@@ -63,12 +101,21 @@ const stepName = (step: Step) =>
 
 const day = (d: Date | undefined) => (d ? new Date(d).toISOString().slice(0, 10) : "");
 
+// In SEPA bookings the remote account number is the counterparty's IBAN and the bank ID its BIC.
+function counterpartyAccount(t: Statement["transactions"][number]) {
+  const iban = normalizeIban(t.remoteAccountNumber ?? "");
+  if (!isValidIban(iban)) return {};
+  const bic = (t.remoteBankId ?? "").replace(/\s/g, "").toUpperCase();
+  return { counterpartyIban: iban, ...(/^[A-Z0-9]{8}([A-Z0-9]{3})?$/.test(bic) ? { counterpartyBic: bic } : {}) };
+}
+
 function mapTransactions(statements: Statement[]): Transaction[] {
   return statements.flatMap((s) => s.transactions ?? []).map((t) => ({
     date: day(t.valueDate ?? t.entryDate),
     amount: Number(t.amount),
     counterparty: t.remoteName ?? "",
     reference: t.purpose ?? t.bookingText ?? "",
+    ...counterpartyAccount(t),
   }));
 }
 
@@ -119,13 +166,16 @@ export class FintsAdapter implements BankAdapter {
     for (;;) {
       const name = stepName(s.step);
       let response: ClientResponse;
+      recentReplies = [];
       try {
         response = resume ? await this.continueStep(s, resume.tan) : await this.startStep(s);
       } catch (e) {
         if (e instanceof BankRequestError) throw e;
         this.noteLogin(s, false);
+        const trace = e instanceof NotFintsReplyError ? "" : libraryTrace(e);
         throw new BankRequestError(
-          e instanceof Error ? e.message : "FinTS request failed.", "client", name, this.diagnostics(s.client, s.answers),
+          e instanceof Error ? e.message : "FinTS request failed.", "client", name,
+          { ...this.diagnostics(s.client, s.answers), ...(trace ? { decodeFailure: { trace, replies: recentReplies } } : {}) },
           e instanceof Error ? e.constructor.name : "UnknownError",
         );
       }

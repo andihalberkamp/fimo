@@ -81,7 +81,9 @@ export function watchedBalance(t: Pick<Transfer, "bank" | "fromIban">, balances:
 
 export type Fired = { id: string; balanceCents: number | null; reason: string };
 
-export function evaluateTriggers(transfers: Transfer[], balances: LatestBalance[], today: string): Fired[] {
+// `revealBalance: false` (balances that only passed through, from a device that keeps its bank data)
+// leaves the balance out of the stored transfer and of the notification text.
+export function evaluateTriggers(transfers: Transfer[], balances: LatestBalance[], today: string, revealBalance = true): Fired[] {
   const fired: Fired[] = [];
   for (const t of transfers) {
     if (t.status !== "scheduled") continue;
@@ -91,7 +93,9 @@ export function evaluateTriggers(transfers: Transfer[], balances: LatestBalance[
     if (t.triggerType === "balance" && t.balanceThresholdCents !== null) {
       const b = watchedBalance(t, balances);
       if (b && b.balanceCents >= t.balanceThresholdCents) {
-        fired.push({ id: t.id, balanceCents: b.balanceCents, reason: `Balance ${eurCents(b.balanceCents)} reached ${eurCents(t.balanceThresholdCents)}` });
+        fired.push(revealBalance
+          ? { id: t.id, balanceCents: b.balanceCents, reason: `Balance ${eurCents(b.balanceCents)} reached ${eurCents(t.balanceThresholdCents)}` }
+          : { id: t.id, balanceCents: null, reason: `Balance reached ${eurCents(t.balanceThresholdCents)}` });
       }
     }
   }
@@ -99,10 +103,14 @@ export function evaluateTriggers(transfers: Transfer[], balances: LatestBalance[
 }
 
 // Checks all scheduled transfers against today's date and the latest balances; notifies for each one that fires.
-export async function runTriggers(today = new Date().toISOString().slice(0, 10)): Promise<number> {
+// `passedBalances`: balances of a fetch that were not stored (see bankRequest.ts); they are used for
+// this check only, and only together with the stored ones of other banks.
+export async function runTriggers(today = new Date().toISOString().slice(0, 10), passedBalances?: LatestBalance[]): Promise<number> {
   const scheduled = (await sql`SELECT ${columns} FROM transfers WHERE status = 'scheduled'`).map(map);
   if (!scheduled.length) return 0;
-  const fired = evaluateTriggers(scheduled, await latestBalances(), today);
+  const fired = passedBalances
+    ? evaluateTriggers(scheduled.filter((t) => t.triggerType === "balance" && passedBalances.some((b) => b.bank === t.bank)), passedBalances, today, false)
+    : evaluateTriggers(scheduled, await latestBalances(), today);
   for (const f of fired) {
     // The status condition makes this idempotent if two jobs run at once.
     const [r] = await sql`UPDATE transfers SET status = 'ready', triggered_at = now(), triggered_balance_cents = ${f.balanceCents}

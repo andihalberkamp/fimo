@@ -35,8 +35,9 @@ const persistMock = {
   bankData: {
     saveOverview: async (bank, accounts) => persistMock.calls.push(["saveOverview", bank, accounts.length]),
     storePin: async (bank, pin, method, media) => persistMock.calls.push(["storePin", bank, pin, method, media]),
+    categorize: (t) => (t.amount > 0 ? "Incoming" : "Other"),
   },
-  transfers: { runTriggers: async () => { persistMock.calls.push(["runTriggers"]); return 1; } },
+  transfers: { runTriggers: async (_today, passed) => { persistMock.calls.push(passed ? ["runTriggers", passed] : ["runTriggers"]); return 1; } },
 };
 
 function loadRoute(getAdapter, t) {
@@ -94,7 +95,8 @@ test("successful fetch logs context without financial data, the PIN or bank text
   }, t);
   const response = await post(POST, { bank: "postbank", pin: "secret-pin", tanMethodId: 921 });
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { ...result, persisted: { data: true, pin: false, triggers: 1, pinError: "" } });
+  const categorized = result.accounts.map((a) => ({ ...a, transactions: a.transactions.map((x) => ({ ...x, category: "Other" })) }));
+  assert.deepEqual(await response.json(), { ...result, accounts: categorized, persisted: { data: true, pin: false, triggers: 1, pinError: "", stored: true } });
   assert.deepEqual(persistMock.calls, [["saveOverview", "postbank", 1], ["runTriggers"]], "PIN is not stored without opt-in");
   checkLog(logs, "info", {
     bank: "postbank", stage: "fetch_accounts", "http.response.status_code": 200,
@@ -124,6 +126,21 @@ test("the PIN is stored encrypted only on opt-in and after a successful fetch", 
   const json3 = await (await post(POST3, { bank: "postbank", pin: "secret-pin", savePin: true })).json();
   assert.equal(json3.persisted, undefined);
   assert.deepEqual(persistMock.calls, [], "nothing is saved while a TAN is pending");
+});
+
+test("store: false passes bank data through without saving balances, transactions or the PIN", async (t) => {
+  const done = {
+    status: "done", ...emptyDiagnostics, selectedTanMethodId: 921,
+    accounts: [{ iban: "DE02A", label: "Giro", currency: "EUR", balance: 1234.5, transactions: [{ date: "2026-12-01", amount: 20, counterparty: "X", reference: "Gehalt" }] }],
+  };
+  const { POST } = loadRoute(() => ({ fetchAccounts: async () => done }), t);
+  const json = await (await post(POST, { bank: "postbank", pin: "secret-pin", savePin: true, store: false })).json();
+  assert.equal(json.accounts[0].transactions[0].category, "Incoming");
+  assert.deepEqual(json.persisted, { data: false, pin: false, triggers: 1, pinError: "", stored: false });
+  assert.equal(persistMock.calls.length, 1, "neither saveOverview nor storePin ran");
+  const [name, passed] = persistMock.calls[0];
+  assert.equal(name, "runTriggers");
+  assert.deepEqual(passed.map((b) => [b.bank, b.iban, b.balanceCents]), [["postbank", "DE02A", 123450]]);
 });
 
 test("a session ID continues the TAN step with the PIN and TAN", async (t) => {
@@ -184,7 +201,8 @@ test("invalid input logs safe context at the failing stage", async (t) => {
 
 // ---- Adapter state machine against a fake bank ----
 
-const { FintsAdapter } = compile("lib/banks/fints.ts", { "lib-fints": { FinTSClient: class {}, FinTSConfig: {} } });
+const fakeMessage = class { static decode(text) { return text; } };
+const { FintsAdapter } = compile("lib/banks/fints.ts", { "lib-fints": { FinTSClient: class {}, FinTSConfig: {}, Message: fakeMessage } });
 const cfg = { id: "postbank", url: "https://bank.invalid", user: "secret-user", blz: "10010010", productId: "P" };
 const ok = (extra = {}) => ({ success: true, requiresTan: false, bankAnswers: [{ code: 20, text: "OK" }], ...extra });
 const tanNeeded = { success: true, requiresTan: true, tanReference: "ref-1", tanChallenge: "Approve in app",
@@ -222,6 +240,8 @@ function fakeClient(script) {
 
 const statement = { closingBalance: { value: 42.5, currency: "EUR" }, transactions: [
   { valueDate: new Date("2026-11-20"), amount: -10, remoteName: "Shop", purpose: "Invoice 1" },
+  { valueDate: new Date("2026-11-21"), amount: -5, remoteName: "Rent", purpose: "Dec",
+    remoteAccountNumber: "DE89 3704 0044 0532 0130 00", remoteBankId: "cobadeffxxx" },
 ] };
 
 test("sync, TAN method selection, second sync and statements with decoupled approval", async () => {
@@ -248,6 +268,8 @@ test("sync, TAN method selection, second sync and statements with decoupled appr
   assert.equal(done.status, "done");
   assert.deepEqual(done.accounts, [{ iban: "DE02", label: "Giro", currency: "EUR", balance: 42.5, transactions: [
     { date: "2026-11-20", amount: -10, counterparty: "Shop", reference: "Invoice 1" },
+    { date: "2026-11-21", amount: -5, counterparty: "Rent", reference: "Dec",
+      counterpartyIban: "DE89370400440532013000", counterpartyBic: "COBADEFFXXX" },
   ] }]);
   assert.deepEqual(fake.calls.map((c) => c.name), ["synchronize", "synchronize", "getAccountStatements",
     "getAccountStatementsWithTan", "getAccountStatementsWithTan"]);
@@ -298,4 +320,51 @@ test("library errors are wrapped with the step and the PIN is still wiped", asyn
   const adapter = new FintsAdapter({ ...cfg, id: "fake-network" }, () => fake.client);
   await assert.rejects(adapter.fetchAccounts("secret-pin"), { kind: "client", stage: "sync_initial", causeName: "TypeError" });
   assert.equal(fake.client.config.pin, undefined);
+});
+
+test("bank replies with unescaped apostrophes or trailing whitespace are repaired before decoding", () => {
+  const { repairFintsText } = compile("lib/banks/fintsRepair.ts");
+  const inner = "HIRMG:2:2+0010::OK.'HIRMS:3:2:3+3920::Kunde's Hinweis:921'";
+  const reply = `HNHBK:1:3+000000000200+300+0+1'HNVSD:999:1+@${inner.length}@${inner}'HIUPD:5:6+DE02::280:1+Giro 'Plus''HNHBS:6:1+1'\r\n`;
+  const fixedInner = "HIRMG:2:2+0010::OK.'HIRMS:3:2:3+3920::Kunde?'s Hinweis:921'";
+  assert.equal(repairFintsText(reply),
+    `HNHBK:1:3+000000000200+300+0+1'HNVSD:999:1+@${fixedInner.length}@${fixedInner}'HIUPD:5:6+DE02::280:1+Giro ?'Plus?''HNHBS:6:1+1'`);
+  const mt940 = ":20:STARTUMS\r\n:86:166?00Kunde's\r\n-";
+  const statements = `HIKAZ:4:7:3+@${mt940.length}@${mt940}'`;
+  assert.equal(repairFintsText(statements), statements, "binary statement data stays untouched");
+  assert.equal(repairFintsText("HIRMG:2:2+0010::Text ?' schon escaped'"), "HIRMG:2:2+0010::Text ?' schon escaped'");
+  assert.equal(fakeMessage.decode("HNHBK:1:3+0'HIRMG:2:2+0010::a'b'"), "HNHBK:1:3+0'HIRMG:2:2+0010::a?'b'", "the adapter installs the repair");
+});
+
+test("a reply outline shows segment names and masks fragments without a header", () => {
+  const { outlineFintsText, libraryTrace } = compile("lib/banks/fintsRepair.ts");
+  const inner = "HIRMG:2:2+0010::OK.'HIUPD:5:6:3+DE89370400440532013000::280:1+Max Muster'";
+  const rows = outlineFintsText(`HNHBK:1:3+000000000200+300+0+1'HNVSD:999:1+@${inner.length}@${inner}'Rest von Max 12,50'\r\n`);
+  assert.deepEqual(rows, ["HNHBK:1:3 (30 chars)", `HNVSD:999:1 (${inner.length + 16} chars)`, "  HIRMG:2:2 (19 chars)",
+    "  HIUPD:5:6:3 (52 chars)", '‹NO HEADER› "Aaaa aaa Aaa 99*99" (18 chars)', "‹whitespace, 2 chars›"]);
+  assert.doesNotMatch(rows.join("\n"), /DE89|Max|12,50/);
+  const e = new Error("x");
+  e.stack = "Error: x\n    at decode (file:///app/node_modules/lib-fints/dist/segment.js:12:5)\n    at y (/app/node_modules/lib-fints/dist/dialog.js:235:9)";
+  assert.equal(libraryTrace(e), "segment.js:12 < dialog.js:235");
+});
+
+test("a reply that is not FinTS is reported with the text the server sent", () => {
+  const { checkFintsReply, NotFintsReplyError } = compile("lib/banks/fintsRepair.ts");
+  assert.doesNotThrow(() => checkFintsReply("HNHBK:1:3+000000000200+300+0+1'"));
+  // lib-fints base64-decodes the HTTP body; a plain-text body turns into a few garbled bytes.
+  const garbled = Buffer.from("Service Unavailable", "base64").toString("latin1");
+  assert.throws(() => checkFintsReply(garbled), (e) => e instanceof NotFintsReplyError && e.serverText === "ServiceUnavailabl…"
+    && /did not answer with a FinTS message but with "ServiceUnavailabl…"/.test(e.message));
+  assert.throws(() => checkFintsReply("x".repeat(500)), (e) => e.serverText === null && /500 bytes/.test(e.message));
+});
+
+test("an HTML page from the bank's firewall is reported in plain words", () => {
+  const { serverPageError, looksLikeBase64 } = compile("lib/banks/fintsRepair.ts");
+  const page = "<html><head><title>Request Failed</title></head><body>Dear Customer,<br/><br/>unfortunately we could not process your request right now.<br/>support ID: 0100E 123</body></html>";
+  assert.equal(looksLikeBase64(page), false);
+  assert.equal(looksLikeBase64(Buffer.from("HNHBK:1:3+0'").toString("base64") + "\r\n"), true);
+  const e = serverPageError(200, page);
+  assert.equal(e.serverText, "Request Failed: Dear Customer, unfortunately we could not process your request right now. support ID: 0100E 123");
+  assert.match(e.message, /\(HTTP 200\)/);
+  assert.equal(serverPageError(503, "").serverText, null);
 });

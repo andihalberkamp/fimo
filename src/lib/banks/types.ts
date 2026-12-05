@@ -1,6 +1,9 @@
 // Common interface for all banks (UniCredit, Postbank, more later).
 // The PIN is passed on every call and never stored.
-export type Transaction = { date: string; amount: number; counterparty: string; reference: string };
+export type Transaction = {
+  date: string; amount: number; counterparty: string; reference: string;
+  counterpartyIban?: string; counterpartyBic?: string; // only when the bank reports a valid SEPA account
+};
 
 export type TanMethodInfo = { id: number; name: string; decoupled: boolean };
 
@@ -27,6 +30,8 @@ export type BankDiagnostics = {
   selectedTanMedia: string | null;
   bankAnswers: BankAnswerInfo[];
   bankMessages: BankMessage[];
+  // Only after a reply could not be decoded: where lib-fints failed and the reply's outline (no account data).
+  decodeFailure?: { trace: string; replies: string[][] };
 };
 
 export type TanChallenge = {

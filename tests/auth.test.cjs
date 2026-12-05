@@ -77,13 +77,17 @@ test("single-user authentication and session protection", async (t) => {
   });
 
   await t.test("public and OAuth routes are reachable, app and bank routes require login", async () => {
-    for (const route of ["/login", "/imprint", "/terms", "/logo.svg", "/api/auth/signin/google", "/api/auth/callback/google", "/api/auth/signout"]) {
+    // /api/v1 routes are let through here because they check device tokens themselves (tests/api.test.cjs).
+    for (const route of ["/login", "/imprint", "/terms", "/logo.svg", "/api/auth/signin/google", "/api/auth/callback/google", "/api/auth/signout", "/api/v1/invoices"]) {
       assert.equal((await middleware(new NextRequest(`http://localhost:3000${route}`))).status, 200);
     }
-    for (const route of ["/", "/invoices", "/accounts", "/api/accounts", "/api/auth-other"]) {
+    for (const [route, next] of [["/", null], ["/invoices", "/invoices"], ["/accounts", "/accounts"], ["/api/accounts", null],
+      ["/api/auth-other", null], ["/api/v1", null], ["/app/connect?challenge=abc&state=xyz", "/app/connect?challenge=abc&state=xyz"]]) {
       const response = await middleware(new NextRequest(`http://localhost:3000${route}`));
       assert.equal(response.status, 307);
-      assert.equal(response.headers.get("location"), "http://localhost:3000/login");
+      const location = new URL(response.headers.get("location"));
+      assert.equal(location.origin + location.pathname, "http://localhost:3000/login");
+      assert.equal(location.searchParams.get("next"), next, route);
     }
   });
 

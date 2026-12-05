@@ -3,8 +3,9 @@
 import { useState, type FormEvent } from "react";
 import { signIn } from "next-auth/react";
 
-export function LoginForm({ googleEnabled, passwordEnabled, error: initialError }: {
+export function LoginForm({ googleEnabled, passwordEnabled, error: initialError, callbackUrl = "/" }: {
   googleEnabled: boolean;
+  callbackUrl?: string;
   passwordEnabled: boolean;
   error?: string;
 }) {
@@ -18,11 +19,11 @@ export function LoginForm({ googleEnabled, passwordEnabled, error: initialError 
     setError(undefined);
     try {
       if (provider === "google") {
-        await signIn("google", { callbackUrl: "/" });
+        await signIn("google", { callbackUrl });
       } else {
-        const result = await signIn("credentials", { password, redirect: false, callbackUrl: "/" });
+        const result = await signIn("credentials", { password, redirect: false, callbackUrl });
         if (result?.ok && !result.error) {
-          window.location.assign("/");
+          window.location.assign(callbackUrl);
           return;
         }
         setError(result?.error === "CredentialsSignin" ? "That password didn’t match. Please try again." : "Sign-in failed. Please try again.");

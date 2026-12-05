@@ -149,6 +149,10 @@ Both sign-in methods use encrypted, HTTP-only sessions lasting seven days, with 
 
 Run `npm test` for the automated checks (authentication, FinTS flow, encryption, GiroCode, triggers, mail classification, extraction, automatic checks) and `npx tsc --noEmit` for type checking. A full Google sign-in must also be checked with real OAuth credentials and the registered callback URL.
 
+### Native apps (iPhone, iPad, Mac)
+
+The SwiftUI app lives in its own repo, [fimo-ios](https://github.com/andihalberkamp/fimo-ios), and talks to this server only through the versioned API `/api/v1` ([docs/API.md](docs/API.md)). The two are deployed independently. In the app, enter this server's address (e.g. `https://demicampo.de`) and sign in. A browser sheet opens `/app/connect`, where you confirm with your normal web sign-in. The app then receives its own device token, and **Settings → Connected apps** shows and disconnects devices. Run `npm run db:setup` once to create the token tables.
+
 ### Database
 
 Create a Neon project (region: EU, e.g. Frankfurt) and run `npm run db:setup`, or paste `scripts/db/schema.sql` into its SQL editor. The schema is idempotent: run it again after every update, because it only adds what is missing. If you ran an older German version of the schema, run `scripts/db/migrate-to-english.sql` first. Pages show "The database schema is outdated" until it has run.
