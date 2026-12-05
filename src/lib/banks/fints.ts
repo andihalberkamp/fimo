@@ -3,7 +3,7 @@ import { FinTSClient, FinTSConfig, Message } from "lib-fints";
 import type { BankAccount, ClientResponse, Statement } from "lib-fints";
 import { isValidIban, normalizeIban } from "@/lib/epc";
 import { BankRequestError, loginFailureCodes } from "./errors";
-import { libraryTrace, outlineFintsText, repairFintsText } from "./fintsRepair";
+import { checkFintsReply, libraryTrace, NotFintsReplyError, outlineFintsText, repairFintsText } from "./fintsRepair";
 import type {
   AccountOverview, BankAdapter, BankAnswerInfo, BankDiagnostics, FetchOptions, FetchResult, Transaction,
 } from "./types";
@@ -26,6 +26,7 @@ if (!MessageClass[decodeKey]) {
   MessageClass.decode = (text, parted) => {
     const repaired = repairFintsText(text);
     recentReplies = [...recentReplies.slice(-1), outlineFintsText(repaired)];
+    checkFintsReply(text);
     return original(repaired, parted);
   };
   MessageClass[decodeKey] = true;
@@ -151,7 +152,7 @@ export class FintsAdapter implements BankAdapter {
       } catch (e) {
         if (e instanceof BankRequestError) throw e;
         this.noteLogin(s, false);
-        const trace = libraryTrace(e);
+        const trace = e instanceof NotFintsReplyError ? "" : libraryTrace(e);
         throw new BankRequestError(
           e instanceof Error ? e.message : "FinTS request failed.", "client", name,
           { ...this.diagnostics(s.client, s.answers), ...(trace ? { decodeFailure: { trace, replies: recentReplies } } : {}) },

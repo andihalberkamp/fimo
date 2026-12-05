@@ -77,6 +77,28 @@ export function outlineFintsText(text: string, depth = 0): string[] {
   return rows;
 }
 
+// A FinTS reply always starts with the message header HNHBK. Anything else is the bank's web server
+// talking (an error or maintenance text), which lib-fints has base64-decoded into garbage. Encoding
+// it back recovers what the server sent, minus spaces and punctuation. Only short replies are shown:
+// those are status texts, never account data.
+export class NotFintsReplyError extends Error {
+  constructor(readonly serverText: string | null, readonly bytes: number) {
+    super(serverText
+      ? `The bank's server did not answer with a FinTS message but with "${serverText}". Its FinTS service is probably unavailable or rejected the request; try again later.`
+      : `The bank's server did not answer with a FinTS message (${bytes} bytes). Its FinTS service is probably unavailable or rejected the request; try again later.`);
+    this.name = "NotFintsReplyError";
+  }
+}
+
+export function checkFintsReply(text: string): void {
+  if (/^\s*HNHBK:/.test(text)) return;
+  const raw = Buffer.from(text, "latin1");
+  // When the byte count is not a multiple of 3, the last character's bits were cut off: drop it.
+  const b64 = raw.toString("base64").replace(/=+$/, "");
+  const shown = raw.length % 3 ? `${b64.slice(0, -1)}…` : b64;
+  throw new NotFintsReplyError(raw.length <= 200 ? shown : null, raw.length);
+}
+
 // Where in lib-fints an error was thrown: "segment.js:12 < message.js:98 < dialog.js:235".
 export function libraryTrace(e: unknown): string {
   const stack = e instanceof Error ? e.stack ?? "" : "";

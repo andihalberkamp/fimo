@@ -316,7 +316,7 @@ test("bank replies with unescaped apostrophes or trailing whitespace are repaire
   const statements = `HIKAZ:4:7:3+@${mt940.length}@${mt940}'`;
   assert.equal(repairFintsText(statements), statements, "binary statement data stays untouched");
   assert.equal(repairFintsText("HIRMG:2:2+0010::Text ?' schon escaped'"), "HIRMG:2:2+0010::Text ?' schon escaped'");
-  assert.equal(fakeMessage.decode("HIRMG:2:2+0010::a'b'"), "HIRMG:2:2+0010::a?'b'", "the adapter installs the repair");
+  assert.equal(fakeMessage.decode("HNHBK:1:3+0'HIRMG:2:2+0010::a'b'"), "HNHBK:1:3+0'HIRMG:2:2+0010::a?'b'", "the adapter installs the repair");
 });
 
 test("a reply outline shows segment names and masks fragments without a header", () => {
@@ -329,4 +329,14 @@ test("a reply outline shows segment names and masks fragments without a header",
   const e = new Error("x");
   e.stack = "Error: x\n    at decode (file:///app/node_modules/lib-fints/dist/segment.js:12:5)\n    at y (/app/node_modules/lib-fints/dist/dialog.js:235:9)";
   assert.equal(libraryTrace(e), "segment.js:12 < dialog.js:235");
+});
+
+test("a reply that is not FinTS is reported with the text the server sent", () => {
+  const { checkFintsReply, NotFintsReplyError } = compile("lib/banks/fintsRepair.ts");
+  assert.doesNotThrow(() => checkFintsReply("HNHBK:1:3+000000000200+300+0+1'"));
+  // lib-fints base64-decodes the HTTP body; a plain-text body turns into a few garbled bytes.
+  const garbled = Buffer.from("Service Unavailable", "base64").toString("latin1");
+  assert.throws(() => checkFintsReply(garbled), (e) => e instanceof NotFintsReplyError && e.serverText === "ServiceUnavailabl…"
+    && /did not answer with a FinTS message but with "ServiceUnavailabl…"/.test(e.message));
+  assert.throws(() => checkFintsReply("x".repeat(500)), (e) => e.serverText === null && /500 bytes/.test(e.message));
 });
