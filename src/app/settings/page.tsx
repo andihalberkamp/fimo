@@ -1,5 +1,6 @@
 import MailSyncButton from "@/components/MailSyncButton";
 import PushSettings from "@/components/PushSettings";
+import UiModeToggle from "@/components/UiModeToggle";
 import { listDevices } from "@/lib/apiAuth";
 import { listCredentials } from "@/lib/bankData";
 import { encryptionConfigured } from "@/lib/crypto";
@@ -40,6 +41,10 @@ export default async function Settings({ searchParams }: { searchParams: Promise
       <div className="page-head"><div><p className="eyebrow">Settings</p><h1>Settings</h1></div></div>
       {error && <p className="alert amber" style={{ marginBottom: 16 }}>{error}</p>}
       <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,420px),1fr))", alignItems: "start" }}>
+        <section className="card stack">
+          <h2>Display</h2>
+          <UiModeToggle variant="settings" />
+        </section>
         <section className="card stack">
           <h2>Notifications</h2>
           <p className="muted" style={{ margin: 0 }}>Get notified about new invoices, transfers that are ready and bank checks that need you.</p>

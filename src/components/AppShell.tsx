@@ -5,6 +5,8 @@ import type { ReactNode } from "react";
 import {
   IconBank, IconCamera, IconDashboard, IconInvoice, IconLogout, IconSettings, IconTransfer,
 } from "./Icons";
+import Logo from "./Logo";
+import UiModeToggle from "./UiModeToggle";
 
 const nav = [
   { href: "/", label: "Overview", num: "I", Icon: IconDashboard },
@@ -19,7 +21,7 @@ const bare = ["/login"];
 function Footer() {
   return (
     <footer className="site-footer">
-      <span className="colophon">fimo<i>.</i></span>
+      <Logo className="colophon" size={30} />
       <nav aria-label="Legal"><Link href="/imprint">Imprint</Link><Link href="/terms">Terms</Link></nav>
       <span>© {new Date().getFullYear()} · Financial monitoring</span>
     </footer>
@@ -51,12 +53,13 @@ export default function AppShell({ children }: { children: ReactNode }) {
         <div className="masthead-band">
           <span suppressHydrationWarning>{today}</span>
           <span className="masthead-tools">
+            <UiModeToggle />
             <Link href="/settings" aria-current={current("/settings")}><IconSettings /><span>Settings</span></Link>
             <a href="/api/auth/signout"><IconLogout /><span>Sign out</span></a>
           </span>
         </div>
         <div className="masthead-main">
-          <Link href="/" className="wordmark" aria-label="fimo overview">fimo<i>.</i></Link>
+          <Link href="/" className="wordmark" aria-label="fimo overview"><Logo size={50} /></Link>
           <nav className="nav" aria-label="Main">
             {nav.map(({ href, label, num }) => (
               <Link key={href} href={href} aria-current={current(href)}><small>{num}.</small>{label}</Link>

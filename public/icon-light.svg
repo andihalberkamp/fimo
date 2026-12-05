@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="fimo">
-  <rect width="512" height="512" rx="128" fill="#FFFFFF"/>
-  <rect x="120" y="292" width="64" height="112" rx="22" fill="#4A1D14" opacity=".35"/>
-  <rect x="216" y="220" width="64" height="184" rx="22" fill="#4A1D14" opacity=".65"/>
-  <rect x="312" y="148" width="64" height="256" rx="22" fill="#4A1D14"/>
-  <path d="M104 266 C 176 250, 214 206, 262 178 S 352 120, 402 104" fill="none" stroke="#A85A3C" stroke-width="8" stroke-linecap="round"/>
-  <circle cx="402" cy="104" r="26" fill="#A85A3C"/>
-  <circle cx="402" cy="104" r="11" fill="#FFFFFF"/>
-</svg>
