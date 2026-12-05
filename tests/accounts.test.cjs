@@ -340,3 +340,14 @@ test("a reply that is not FinTS is reported with the text the server sent", () =
     && /did not answer with a FinTS message but with "ServiceUnavailabl…"/.test(e.message));
   assert.throws(() => checkFintsReply("x".repeat(500)), (e) => e.serverText === null && /500 bytes/.test(e.message));
 });
+
+test("an HTML page from the bank's firewall is reported in plain words", () => {
+  const { serverPageError, looksLikeBase64 } = compile("lib/banks/fintsRepair.ts");
+  const page = "<html><head><title>Request Failed</title></head><body>Dear Customer,<br/><br/>unfortunately we could not process your request right now.<br/>support ID: 0100E 123</body></html>";
+  assert.equal(looksLikeBase64(page), false);
+  assert.equal(looksLikeBase64(Buffer.from("HNHBK:1:3+0'").toString("base64") + "\r\n"), true);
+  const e = serverPageError(200, page);
+  assert.equal(e.serverText, "Request Failed: Dear Customer, unfortunately we could not process your request right now. support ID: 0100E 123");
+  assert.match(e.message, /\(HTTP 200\)/);
+  assert.equal(serverPageError(503, "").serverText, null);
+});

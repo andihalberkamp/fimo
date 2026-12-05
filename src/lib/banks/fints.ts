@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { FinTSClient, FinTSConfig, Message } from "lib-fints";
+import { FinTSClient, FinTSConfig, HttpClient, Message } from "lib-fints";
 import type { BankAccount, ClientResponse, Statement } from "lib-fints";
 import { isValidIban, normalizeIban } from "@/lib/epc";
 import { BankRequestError, loginFailureCodes } from "./errors";
-import { checkFintsReply, libraryTrace, NotFintsReplyError, outlineFintsText, repairFintsText } from "./fintsRepair";
+import {
+  checkFintsReply, libraryTrace, looksLikeBase64, NotFintsReplyError, outlineFintsText, repairFintsText, serverPageError,
+} from "./fintsRepair";
 import type {
   AccountOverview, BankAdapter, BankAnswerInfo, BankDiagnostics, FetchOptions, FetchResult, Transaction,
 } from "./types";
@@ -30,6 +32,24 @@ if (!MessageClass[decodeKey]) {
     return original(repaired, parted);
   };
   MessageClass[decodeKey] = true;
+}
+
+// lib-fints' HttpClient base64-decodes any 200 reply, so an HTML page from the bank's web server or
+// firewall turns into garbage. This copy of sendMessage (lib-fints 1.5.3, without debug output)
+// reads the body first and reports such a page in plain words. Installed once per process.
+const httpKey = Symbol.for("fimo.fintsHttp");
+type Sendable = { encode(): string; supportsPartedResponseSegments?: boolean; orderResponseSegId?: string };
+const HttpProto = (HttpClient as unknown as { prototype?: Record<symbol, boolean> & { url: string; sendMessage(m: Sendable): Promise<Message> } })?.prototype;
+if (HttpProto && !HttpProto[httpKey]) {
+  HttpProto.sendMessage = async function (this: { url: string }, message: Sendable) {
+    const body = Buffer.from(message.encode(), "latin1").toString("base64");
+    const response = await fetch(this.url, { method: "POST", headers: { "Content-Type": "text/plain" }, body });
+    const text = await response.text();
+    if (!response.ok || !looksLikeBase64(text)) throw serverPageError(response.status, text);
+    const decoded = Buffer.from(text, "base64").toString("latin1");
+    return MessageClass.decode(decoded, message.supportsPartedResponseSegments ? message.orderResponseSegId : undefined);
+  };
+  HttpProto[httpKey] = true;
 }
 
 const PRODUCT_VERSION = "0.1.0";

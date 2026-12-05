@@ -82,13 +82,31 @@ export function outlineFintsText(text: string, depth = 0): string[] {
 // it back recovers what the server sent, minus spaces and punctuation. Only short replies are shown:
 // those are status texts, never account data.
 export class NotFintsReplyError extends Error {
-  constructor(readonly serverText: string | null, readonly bytes: number) {
+  constructor(readonly serverText: string | null, readonly bytes: number, readonly status?: number) {
+    const http = status ? `HTTP ${status}, ` : "";
     super(serverText
-      ? `The bank's server did not answer with a FinTS message but with "${serverText}". Its FinTS service is probably unavailable or rejected the request; try again later.`
-      : `The bank's server did not answer with a FinTS message (${bytes} bytes). Its FinTS service is probably unavailable or rejected the request; try again later.`);
+      ? `The bank's server did not answer with a FinTS message but with "${serverText}"${status ? ` (HTTP ${status})` : ""}. Its FinTS service is probably unavailable or rejected the request; try again later.`
+      : `The bank's server did not answer with a FinTS message (${http}${bytes} bytes). Its FinTS service is probably unavailable or rejected the request; try again later.`);
     this.name = "NotFintsReplyError";
   }
 }
+
+// The bank's web server or firewall answered with a page instead of FinTS (lib-fints would base64-
+// decode it into garbage). Its visible text is a short status note ("Request Failed ... support ID"):
+// tags are stripped and it is cut to 300 characters.
+export function serverPageError(status: number, body: string): NotFintsReplyError {
+  const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(body)?.[1] ?? "";
+  const text = body
+    .replace(/<(script|style|title)[^>]*>[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<br\s*\/?>/gi, " ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/\s+/g, " ").trim();
+  const shown = [title.trim(), text].filter(Boolean).join(": ").slice(0, 300) || null;
+  return new NotFintsReplyError(shown, Buffer.byteLength(body), status);
+}
+
+export const looksLikeBase64 = (body: string) => /^[A-Za-z0-9+/=\r\n]+$/.test(body.trim());
 
 export function checkFintsReply(text: string): void {
   if (/^\s*HNHBK:/.test(text)) return;
