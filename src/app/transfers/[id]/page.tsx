@@ -25,7 +25,7 @@ export default async function TransferDetail({ params }: { params: Promise<{ id:
   if (!t) notFound();
   const [label, tone] = statusBadge[t.status];
   const epc = buildEpc({ name: t.recipientName, iban: t.recipientIban, bic: t.recipientBic, amount: t.amountCents / 100, reference: t.reference });
-  const qr = await QRCode.toString(epc, { type: "svg", errorCorrectionLevel: "M", margin: 0, color: { dark: "#0b0b0b", light: "#ffffff" } });
+  const qr = await QRCode.toString(epc, { type: "svg", errorCorrectionLevel: "M", margin: 0, color: { dark: "#24120d", light: "#ffffff" } });
   const rows: [string, string][] = [
     ["Recipient", t.recipientName], ["IBAN", t.recipientIban.replace(/(.{4})/g, "$1 ").trim()], ["BIC", t.recipientBic ?? "–"],
     ["Amount", eurCents(t.amountCents)], ["Reference", t.reference || "–"], ["Pay from", `${t.bank}${t.fromIban ? ` · ${t.fromIban}` : ""}`],

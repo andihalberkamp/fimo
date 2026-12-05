@@ -149,7 +149,7 @@ export default function AccountFetch({ storedBanks, encryption }: { storedBanks:
       </form>
 
       {challenge && (
-        <form onSubmit={submitTan} className="card stack" style={{ gap: 12, borderColor: "var(--amber)" }}>
+        <form onSubmit={submitTan} className="card stack" style={{ gap: 12, borderColor: "var(--attention-line)", background: "var(--attention-soft)" }}>
           <div className="row"><span className="badge amber">{challenge.decoupled ? "App approval" : "TAN"}</span>
             <b>{challenge.decoupled ? "Approve in your banking app" : "Enter the TAN"}</b></div>
           {challenge.challenge && <span style={{ whiteSpace: "pre-wrap" }}>{challenge.challenge}</span>}

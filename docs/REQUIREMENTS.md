@@ -14,7 +14,7 @@
 - Language: everything in the codebase (code, comments, docs, UI) is English
 
 ## 2. Design
-- Colors: white (main), black (text, navigation), amber `#FFB000` (accents, buttons)
+- Colors: white (main), mahogany brown `#4A1D14` (brand, navigation, buttons), copper `#A85A3C` (secondary accents), dark brown `#24120D` (text). Type: Inter for text, Fraunces (serif) for page titles and key figures.
 - Modern, calm, lots of whitespace, touch targets of at least 44 px
 - Logo: `public/logo.svg`
 

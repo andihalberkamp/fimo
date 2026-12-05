@@ -136,7 +136,7 @@ export default function Capture({ aiEnabled }: { aiEnabled: boolean }) {
           <div className="card flat row"><IconInvoice /><span>{fileName}</span></div>
         ) : (
           <button type="button" className="dropzone" onClick={() => camera.current?.click()} disabled={busy}>
-            <span style={{ display: "grid", placeItems: "center", width: 64, height: 64, borderRadius: 20, background: "var(--black)", color: "var(--amber)" }}><IconCamera width={30} height={30} /></span>
+            <span style={{ display: "grid", placeItems: "center", width: 64, height: 64, borderRadius: "50%", background: "var(--mahogany)", color: "#fff" }}><IconCamera width={30} height={30} /></span>
             <b>Take a photo of an invoice</b>
             <span className="muted">GiroCodes are read on your device; everything else is read{aiEnabled ? " with AI" : " by you"}.</span>
           </button>
