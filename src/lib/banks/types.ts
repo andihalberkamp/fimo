@@ -30,6 +30,8 @@ export type BankDiagnostics = {
   selectedTanMedia: string | null;
   bankAnswers: BankAnswerInfo[];
   bankMessages: BankMessage[];
+  // Only after a reply could not be decoded: where lib-fints failed and the reply's outline (no account data).
+  decodeFailure?: { trace: string; replies: string[][] };
 };
 
 export type TanChallenge = {

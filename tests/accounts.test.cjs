@@ -318,3 +318,15 @@ test("bank replies with unescaped apostrophes or trailing whitespace are repaire
   assert.equal(repairFintsText("HIRMG:2:2+0010::Text ?' schon escaped'"), "HIRMG:2:2+0010::Text ?' schon escaped'");
   assert.equal(fakeMessage.decode("HIRMG:2:2+0010::a'b'"), "HIRMG:2:2+0010::a?'b'", "the adapter installs the repair");
 });
+
+test("a reply outline shows segment names and masks fragments without a header", () => {
+  const { outlineFintsText, libraryTrace } = compile("lib/banks/fintsRepair.ts");
+  const inner = "HIRMG:2:2+0010::OK.'HIUPD:5:6:3+DE89370400440532013000::280:1+Max Muster'";
+  const rows = outlineFintsText(`HNHBK:1:3+000000000200+300+0+1'HNVSD:999:1+@${inner.length}@${inner}'Rest von Max 12,50'\r\n`);
+  assert.deepEqual(rows, ["HNHBK:1:3 (30 chars)", `HNVSD:999:1 (${inner.length + 16} chars)`, "  HIRMG:2:2 (19 chars)",
+    "  HIUPD:5:6:3 (52 chars)", '‹NO HEADER› "Aaaa aaa Aaa 99*99" (18 chars)', "‹whitespace, 2 chars›"]);
+  assert.doesNotMatch(rows.join("\n"), /DE89|Max|12,50/);
+  const e = new Error("x");
+  e.stack = "Error: x\n    at decode (file:///app/node_modules/lib-fints/dist/segment.js:12:5)\n    at y (/app/node_modules/lib-fints/dist/dialog.js:235:9)";
+  assert.equal(libraryTrace(e), "segment.js:12 < dialog.js:235");
+});

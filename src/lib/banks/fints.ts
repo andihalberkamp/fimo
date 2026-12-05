@@ -3,7 +3,7 @@ import { FinTSClient, FinTSConfig, Message } from "lib-fints";
 import type { BankAccount, ClientResponse, Statement } from "lib-fints";
 import { isValidIban, normalizeIban } from "@/lib/epc";
 import { BankRequestError, loginFailureCodes } from "./errors";
-import { repairFintsText } from "./fintsRepair";
+import { libraryTrace, outlineFintsText, repairFintsText } from "./fintsRepair";
 import type {
   AccountOverview, BankAdapter, BankAnswerInfo, BankDiagnostics, FetchOptions, FetchResult, Transaction,
 } from "./types";
@@ -19,9 +19,15 @@ export type ClientFactory = (cfg: Config, pin: string) => FintsClientLike;
 // Repair bank replies before lib-fints decodes them (see fintsRepair.ts). Installed once per process.
 const decodeKey = Symbol.for("fimo.fintsRepair");
 const MessageClass = Message as unknown as Record<symbol, boolean> & { decode: (text: string, parted?: string) => Message };
+// Outlines of the latest replies (segment names and lengths only), shown when decoding fails.
+let recentReplies: string[][] = [];
 if (!MessageClass[decodeKey]) {
   const original = MessageClass.decode.bind(Message);
-  MessageClass.decode = (text, parted) => original(repairFintsText(text), parted);
+  MessageClass.decode = (text, parted) => {
+    const repaired = repairFintsText(text);
+    recentReplies = [...recentReplies.slice(-1), outlineFintsText(repaired)];
+    return original(repaired, parted);
+  };
   MessageClass[decodeKey] = true;
 }
 
@@ -139,13 +145,16 @@ export class FintsAdapter implements BankAdapter {
     for (;;) {
       const name = stepName(s.step);
       let response: ClientResponse;
+      recentReplies = [];
       try {
         response = resume ? await this.continueStep(s, resume.tan) : await this.startStep(s);
       } catch (e) {
         if (e instanceof BankRequestError) throw e;
         this.noteLogin(s, false);
+        const trace = libraryTrace(e);
         throw new BankRequestError(
-          e instanceof Error ? e.message : "FinTS request failed.", "client", name, this.diagnostics(s.client, s.answers),
+          e instanceof Error ? e.message : "FinTS request failed.", "client", name,
+          { ...this.diagnostics(s.client, s.answers), ...(trace ? { decodeFailure: { trace, replies: recentReplies } } : {}) },
           e instanceof Error ? e.constructor.name : "UnknownError",
         );
       }

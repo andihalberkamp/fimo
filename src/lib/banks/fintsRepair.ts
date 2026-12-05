@@ -36,3 +36,49 @@ export function repairFintsText(text: string): string {
   }
   return out;
 }
+
+// ---- Diagnostics without account data ----
+// One line per segment: its header (e.g. "HIUPD:5:6:3", never private) and length. A fragment
+// without a valid header is shown only as a character mask ("Aaaa 9999") so names, IBANs and
+// amounts never leave the server. The encrypted envelope (HNVSD) is outlined segment by segment.
+
+const mask = (s: string) => s.replace(/[A-ZÄÖÜ]/g, "A").replace(/[a-zäöüß]/g, "a").replace(/\d/g, "9").replace(/[^Aa9+:?@'. -]/g, "*");
+
+function splitSegments(text: string): string[] {
+  const out: string[] = [];
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "?") { i++; continue; }
+    if (c === "@") {
+      const end = text.indexOf("@", i + 1);
+      const digits = end > i ? text.slice(i + 1, end) : "";
+      if (/^\d+$/.test(digits) && Number(digits) > 0) { i = end + Number(digits); continue; }
+    }
+    if (c === "'") { out.push(text.slice(start, i)); start = i + 1; }
+  }
+  if (start < text.length) out.push(text.slice(start));
+  return out;
+}
+
+export function outlineFintsText(text: string, depth = 0): string[] {
+  const rows: string[] = [];
+  const indent = "  ".repeat(depth);
+  for (const seg of splitSegments(text)) {
+    if (!seg.trim()) { if (seg.length) rows.push(`${indent}‹whitespace, ${seg.length} chars›`); continue; }
+    const header = /^[A-Z][A-Z0-9]{2,5}:\d{1,3}:\d{1,3}(:\d{1,3})?(?=[+']|$)/.exec(seg)?.[0];
+    if (!header) { rows.push(`${indent}‹NO HEADER› "${mask(seg.slice(0, 32))}" (${seg.length} chars)`); continue; }
+    rows.push(`${indent}${header} (${seg.length} chars)`);
+    if (header.startsWith("HNVSD:")) {
+      const m = /^HNVSD:\d+:\d+\+@(\d+)@/.exec(seg);
+      if (m) rows.push(...outlineFintsText(seg.slice(m[0].length, m[0].length + Number(m[1])), depth + 1));
+    }
+  }
+  return rows;
+}
+
+// Where in lib-fints an error was thrown: "segment.js:12 < message.js:98 < dialog.js:235".
+export function libraryTrace(e: unknown): string {
+  const stack = e instanceof Error ? e.stack ?? "" : "";
+  return [...stack.matchAll(/lib-fints[\\/]dist[\\/](.+?\.js):(\d+)/g)].slice(0, 5).map((m) => `${m[1]}:${m[2]}`).join(" < ");
+}

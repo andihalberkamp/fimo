@@ -61,8 +61,8 @@ export default function AccountFetch({ storedBanks, encryption }: { storedBanks:
       });
       const j = (await r.json()) as (FetchResult & { persisted?: Persisted }) | ErrorBody;
       if (run !== runRef.current) return;
-      const { bankAnswers, bankMessages, tanMethods, selectedTanMethodId, tanMedia: media, selectedTanMedia } = j;
-      setDiag({ bankAnswers, bankMessages, tanMethods, selectedTanMethodId, tanMedia: media, selectedTanMedia,
+      const { bankAnswers, bankMessages, tanMethods, selectedTanMethodId, tanMedia: media, selectedTanMedia, decodeFailure } = j;
+      setDiag({ bankAnswers, bankMessages, tanMethods, selectedTanMethodId, tanMedia: media, selectedTanMedia, decodeFailure,
         stage: "stage" in j ? j.stage : undefined });
       if (!r.ok || "error" in j) { setErr("error" in j ? j.error : "Request failed."); finish(); return; }
       if (j.status === "done") {
@@ -205,10 +205,18 @@ export default function AccountFetch({ storedBanks, encryption }: { storedBanks:
         </section>
       ))}
 
-      {(diag.bankAnswers?.length || diag.bankMessages?.length) ? (
+      {(diag.bankAnswers?.length || diag.bankMessages?.length || diag.decodeFailure) ? (
         <details className="card flat" open={!!err}>
           <summary>Bank messages{diag.stage ? ` (failed at ${diag.stage})` : ""}</summary>
           {diag.bankMessages?.map((m, i) => <p key={i}><b>{m.subject}</b><br />{m.text}</p>)}
+          {diag.decodeFailure && (
+            <div className="stack" style={{ gap: 6, marginBottom: 12 }}>
+              <small className="muted">Reply outline for troubleshooting: segment names and lengths only, no account data.</small>
+              <pre style={{ margin: 0, padding: 12, maxHeight: 320, overflow: "auto", background: "var(--white)", border: "1px solid var(--line)", borderRadius: 12, fontSize: ".75rem", whiteSpace: "pre-wrap" }}>
+                {[`Failed in lib-fints: ${diag.decodeFailure.trace}`, ...diag.decodeFailure.replies.flatMap((r, i) => [`— reply ${i + 1} —`, ...r])].join("\n")}
+              </pre>
+            </div>
+          )}
           <div className="table-wrap">
             <table className="table">
               <thead><tr><th>Step</th><th>Code</th><th>Text</th></tr></thead>
