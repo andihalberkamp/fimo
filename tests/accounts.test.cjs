@@ -184,7 +184,8 @@ test("invalid input logs safe context at the failing stage", async (t) => {
 
 // ---- Adapter state machine against a fake bank ----
 
-const { FintsAdapter } = compile("lib/banks/fints.ts", { "lib-fints": { FinTSClient: class {}, FinTSConfig: {} } });
+const fakeMessage = class { static decode(text) { return text; } };
+const { FintsAdapter } = compile("lib/banks/fints.ts", { "lib-fints": { FinTSClient: class {}, FinTSConfig: {}, Message: fakeMessage } });
 const cfg = { id: "postbank", url: "https://bank.invalid", user: "secret-user", blz: "10010010", productId: "P" };
 const ok = (extra = {}) => ({ success: true, requiresTan: false, bankAnswers: [{ code: 20, text: "OK" }], ...extra });
 const tanNeeded = { success: true, requiresTan: true, tanReference: "ref-1", tanChallenge: "Approve in app",
@@ -302,4 +303,18 @@ test("library errors are wrapped with the step and the PIN is still wiped", asyn
   const adapter = new FintsAdapter({ ...cfg, id: "fake-network" }, () => fake.client);
   await assert.rejects(adapter.fetchAccounts("secret-pin"), { kind: "client", stage: "sync_initial", causeName: "TypeError" });
   assert.equal(fake.client.config.pin, undefined);
+});
+
+test("bank replies with unescaped apostrophes or trailing whitespace are repaired before decoding", () => {
+  const { repairFintsText } = compile("lib/banks/fintsRepair.ts");
+  const inner = "HIRMG:2:2+0010::OK.'HIRMS:3:2:3+3920::Kunde's Hinweis:921'";
+  const reply = `HNHBK:1:3+000000000200+300+0+1'HNVSD:999:1+@${inner.length}@${inner}'HIUPD:5:6+DE02::280:1+Giro 'Plus''HNHBS:6:1+1'\r\n`;
+  const fixedInner = "HIRMG:2:2+0010::OK.'HIRMS:3:2:3+3920::Kunde?'s Hinweis:921'";
+  assert.equal(repairFintsText(reply),
+    `HNHBK:1:3+000000000200+300+0+1'HNVSD:999:1+@${fixedInner.length}@${fixedInner}'HIUPD:5:6+DE02::280:1+Giro ?'Plus?''HNHBS:6:1+1'`);
+  const mt940 = ":20:STARTUMS\r\n:86:166?00Kunde's\r\n-";
+  const statements = `HIKAZ:4:7:3+@${mt940.length}@${mt940}'`;
+  assert.equal(repairFintsText(statements), statements, "binary statement data stays untouched");
+  assert.equal(repairFintsText("HIRMG:2:2+0010::Text ?' schon escaped'"), "HIRMG:2:2+0010::Text ?' schon escaped'");
+  assert.equal(fakeMessage.decode("HIRMG:2:2+0010::a'b'"), "HIRMG:2:2+0010::a?'b'", "the adapter installs the repair");
 });

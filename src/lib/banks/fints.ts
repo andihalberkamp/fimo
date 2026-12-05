@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { FinTSClient, FinTSConfig } from "lib-fints";
+import { FinTSClient, FinTSConfig, Message } from "lib-fints";
 import type { BankAccount, ClientResponse, Statement } from "lib-fints";
 import { isValidIban, normalizeIban } from "@/lib/epc";
 import { BankRequestError, loginFailureCodes } from "./errors";
+import { repairFintsText } from "./fintsRepair";
 import type {
   AccountOverview, BankAdapter, BankAnswerInfo, BankDiagnostics, FetchOptions, FetchResult, Transaction,
 } from "./types";
@@ -14,6 +15,15 @@ export type FintsClientLike = Pick<FinTSClient,
   "config" | "synchronize" | "synchronizeWithTan" | "selectTanMethod" | "selectTanMedia" |
   "canGetAccountStatements" | "getAccountStatements" | "getAccountStatementsWithTan">;
 export type ClientFactory = (cfg: Config, pin: string) => FintsClientLike;
+
+// Repair bank replies before lib-fints decodes them (see fintsRepair.ts). Installed once per process.
+const decodeKey = Symbol.for("fimo.fintsRepair");
+const MessageClass = Message as unknown as Record<symbol, boolean> & { decode: (text: string, parted?: string) => Message };
+if (!MessageClass[decodeKey]) {
+  const original = MessageClass.decode.bind(Message);
+  MessageClass.decode = (text, parted) => original(repairFintsText(text), parted);
+  MessageClass[decodeKey] = true;
+}
 
 const PRODUCT_VERSION = "0.1.0";
 const SESSION_TTL_MS = 5 * 60_000;
