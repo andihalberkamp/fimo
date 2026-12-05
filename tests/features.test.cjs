@@ -163,3 +163,21 @@ test("automatic checks disable the stored PIN after a rejected login and never a
   assert.equal(later.outcome.status, "error");
   assert.equal(later.calls.record[0][2], false, "errors after a successful login do not disable the PIN");
 });
+
+test("pay again links a returned debit or outgoing payment to a prefilled transfer", () => {
+  const { canPayAgain, payAgainHref, parsePayAgain } = compile("lib/payAgain.ts");
+  const returned = { date: "2026-11-06", amount: 195.8, counterparty: "TARGOBANK AG",
+    reference: "SEPA Lastschrift-Rückgabe TARGOBANK-OFFENE RATE. INFO:0203/3473630",
+    counterpartyIban: "DE89370400440532013000", counterpartyBic: "CMCIDEDDXXX" };
+  assert.equal(canPayAgain(returned), true);
+  assert.equal(canPayAgain({ ...returned, reference: "Gehalt November" }), false, "plain income is not repaid");
+  assert.equal(canPayAgain({ ...returned, amount: -195.8, reference: "TARGOBANK-OFFENE RATE" }), true);
+
+  const href = payAgainHref(returned);
+  assert.match(href, /^\/transfers\/new\?/);
+  const query = Object.fromEntries(new URLSearchParams(href.split("?")[1]));
+  assert.deepEqual(parsePayAgain(query), { recipientName: "TARGOBANK AG", recipientIban: "DE89370400440532013000",
+    recipientBic: "CMCIDEDDXXX", amountCents: 19580, reference: "TARGOBANK-OFFENE RATE. INFO:0203/3473630" });
+  assert.deepEqual(parsePayAgain({ amount: "-5", name: ["a", "b"] }), {
+    recipientName: undefined, recipientIban: undefined, recipientBic: undefined, amountCents: undefined, reference: undefined });
+});

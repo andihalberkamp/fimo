@@ -1,8 +1,10 @@
 "use client";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { AccountOverview, BankDiagnostics, FetchResult, TanChallenge } from "@/lib/banks/types";
 import { eur } from "@/lib/money";
+import { canPayAgain, payAgainHref } from "@/lib/payAgain";
 
 type Bank = "postbank" | "unicredit";
 type ErrorBody = Partial<BankDiagnostics> & { error: string; stage?: string };
@@ -188,7 +190,15 @@ export default function AccountFetch({ storedBanks, encryption }: { storedBanks:
             {a.transactions.map((t, j) => (
               <div key={j} className="list-item">
                 <div style={{ minWidth: 0 }}><span className="title">{t.counterparty || "–"}</span><span className="meta">{t.date} · {t.reference}</span></div>
-                <span className={`amount ${t.amount >= 0 ? "pos" : "neg"}`}>{eur(t.amount, a.currency)}</span>
+                <div className="row" style={{ gap: 12, flexWrap: "nowrap" }}>
+                  <span className={`amount ${t.amount >= 0 ? "pos" : "neg"}`}>{eur(t.amount, a.currency)}</span>
+                  {a.currency === "EUR" && canPayAgain(t) && (
+                    <Link className="btn secondary small" href={payAgainHref(t)}
+                      title={t.counterpartyIban ? "Schedule this payment again" : "Schedule this payment again (enter the IBAN, the bank did not report it)"}>
+                      Pay again
+                    </Link>
+                  )}
+                </div>
               </div>
             ))}
           </div>

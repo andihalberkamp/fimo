@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { FinTSClient, FinTSConfig } from "lib-fints";
 import type { BankAccount, ClientResponse, Statement } from "lib-fints";
+import { isValidIban, normalizeIban } from "@/lib/epc";
 import { BankRequestError, loginFailureCodes } from "./errors";
 import type {
   AccountOverview, BankAdapter, BankAnswerInfo, BankDiagnostics, FetchOptions, FetchResult, Transaction,
@@ -63,12 +64,21 @@ const stepName = (step: Step) =>
 
 const day = (d: Date | undefined) => (d ? new Date(d).toISOString().slice(0, 10) : "");
 
+// In SEPA bookings the remote account number is the counterparty's IBAN and the bank ID its BIC.
+function counterpartyAccount(t: Statement["transactions"][number]) {
+  const iban = normalizeIban(t.remoteAccountNumber ?? "");
+  if (!isValidIban(iban)) return {};
+  const bic = (t.remoteBankId ?? "").replace(/\s/g, "").toUpperCase();
+  return { counterpartyIban: iban, ...(/^[A-Z0-9]{8}([A-Z0-9]{3})?$/.test(bic) ? { counterpartyBic: bic } : {}) };
+}
+
 function mapTransactions(statements: Statement[]): Transaction[] {
   return statements.flatMap((s) => s.transactions ?? []).map((t) => ({
     date: day(t.valueDate ?? t.entryDate),
     amount: Number(t.amount),
     counterparty: t.remoteName ?? "",
     reference: t.purpose ?? t.bookingText ?? "",
+    ...counterpartyAccount(t),
   }));
 }
 

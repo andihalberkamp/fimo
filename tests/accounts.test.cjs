@@ -222,6 +222,8 @@ function fakeClient(script) {
 
 const statement = { closingBalance: { value: 42.5, currency: "EUR" }, transactions: [
   { valueDate: new Date("2026-11-20"), amount: -10, remoteName: "Shop", purpose: "Invoice 1" },
+  { valueDate: new Date("2026-11-21"), amount: -5, remoteName: "Rent", purpose: "Dec",
+    remoteAccountNumber: "DE89 3704 0044 0532 0130 00", remoteBankId: "cobadeffxxx" },
 ] };
 
 test("sync, TAN method selection, second sync and statements with decoupled approval", async () => {
@@ -248,6 +250,8 @@ test("sync, TAN method selection, second sync and statements with decoupled appr
   assert.equal(done.status, "done");
   assert.deepEqual(done.accounts, [{ iban: "DE02", label: "Giro", currency: "EUR", balance: 42.5, transactions: [
     { date: "2026-11-20", amount: -10, counterparty: "Shop", reference: "Invoice 1" },
+    { date: "2026-11-21", amount: -5, counterparty: "Rent", reference: "Dec",
+      counterpartyIban: "DE89370400440532013000", counterpartyBic: "COBADEFFXXX" },
   ] }]);
   assert.deepEqual(fake.calls.map((c) => c.name), ["synchronize", "synchronize", "getAccountStatements",
     "getAccountStatementsWithTan", "getAccountStatementsWithTan"]);
